@@ -1,0 +1,535 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><meta name="referrer" content="no-referrer-when-downgrade"><title>Magi - Be brave to do</title><meta name="author" content="Magi"><meta name="copyright" content="Magi"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta http-equiv="Cache-Control" content="public, max-age=3600"><meta name="description" content="Magi 的前端、全栈、生活与部署运维分享。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Magi">
+<meta property="og:url" content="https://blog.magisd.com/">
+<meta property="og:site_name" content="Magi">
+<meta property="og:description" content="Magi 的前端、全栈、生活与部署运维分享。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.magisd.com/img/og-image.jpg">
+<meta property="article:author" content="Magi">
+<meta property="article:tag" content="Hexo博客,Web开发,技术博客,Vercel,API开发,前端开发,全栈开发,Magi,博客搭建,Twikoo评论,MongoDB,Supabase,静态网站,JavaScript,Node.js">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://blog.magisd.com/img/og-image.jpg"><link rel="shortcut icon" href="/img/magi_blog.ico"><link rel="canonical" href="https://blog.magisd.com/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><link rel="preload" href="/css/index.css" as="style"><link rel="preload" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css" as="style"><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/bilibili-bg.css" media="print" onload="this.media='all'"><link rel="preload" as="image" href="/img/bilibili-bg/bg.webp" type="image/webp"><link rel="preload" as="image" href="/img/bilibili-bg/screen.webp" type="image/webp"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+          
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 6 || hour >= 18
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-MNPFHBR22R"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-MNPFHBR22R')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-MNPFHBR22R', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script defer src="https://umami.lpblog.dpdns.org/script.js" data-website-id="01375c94-ea07-46c1-a8e4-a9872d5f0d74"></script><script>window.GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":true,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: {"defaultEncoding":2,"translateDelay":0,"msgToTraditionalChinese":"繁","msgToSimplifiedChinese":"简"},
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyload: true,
+  isAnchor: true,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true,
+  bilibiBg: {"enable":true,"phoneText":[{"time":0,"text":"凌晨啦!"},{"time":6,"text":"早上好!"},{"time":8,"text":"上午好!"},{"time":11,"text":"你吃了吗"},{"time":13,"text":"下午好鸭!"},{"time":16,"text":"傍晚咯!"},{"time":19,"text":"晚安!"}]},
+  headerSlideshow: {"enable":false,"slides":[{"image":"/img/slideshow/slide1.jpg","link":"https://lpblog.dpdns.org/","title":null},{"image":"/img/slideshow/slide2.jpg","link":"https://lpblog.dpdns.org/","title":null}],"interval":5000,"transition":1000}
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'Magi',
+  isPost: false,
+  isHome: true,
+  isHighlightShrink: true,
+  isToc: false,
+  isShuoshuo: false
+}</script><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500;1,600;1,700&display=swap" rel="stylesheet"><meta name="google-site-verification" content="27pbAQuPln2n6iS8Ap_FPOU48EoOPahrhZ9RHOQZ_Fw" /><meta name="msvalidate.01" content="102F38B964881E547BC988A20AFA39D7" /><meta name="baidu-site-verification" content="codeva-5tHyQGLFx8" /><script src="/js/console-welcome.js" data-cfasync="false"></script><meta http-equiv="Cache-Control" content="public, max-age=180, s-maxage=300"><script src="/js/fontawesome-fix.js" data-cfasync="false"></script><link rel="stylesheet" href="/css/bg_color.css"><link rel="stylesheet" href="/css/navigation_bar.css"><link rel="stylesheet" href="/css/loading_img.css?v=20261107"><link rel="stylesheet" href="/css/body-wrap-scrollbar-fix.css"><link rel="stylesheet" href="/css/wavy.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/remove-shadows.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/clock-custom.css?v=20250914" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/button-hover-color.css?v=20261107f" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/rightside-position-fix.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/footer.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/font-optimization.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/mobile-pullrefresh-fix.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/grayscale-toggle.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/code-block-spacing.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/page-card-controller.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/sweetalert-custom.css" media="print" onload="this.media='all'"><style>/* 文章页面首张图片隐藏 */
+.post-content #article-container > p:first-child > img:first-child,
+.post-content #article-container > img:first-child,
+.post-content #article-container > figure:first-child img,
+.post-content #article-container > div:first-child > img:first-child {
+  display: none !important;
+}
+
+/* 确保首页缩略图正常显示 */
+.recent-post-item .post_cover img,
+.card-widget .item-headline img,
+.flink .flink-item-icon img {
+  display: block !important;
+}
+
+/* 文章页标题背景光晕效果 */
+#page-header.post-bg {
+  position: relative;
+  transition: background 0.5s ease;
+  overflow: hidden;
+}
+
+/* 柔和光效果 - 直接在父元素背景上 */
+#page-header.post-bg.has-glow-effect {
+  background-image: radial-gradient(circle 500px at 80% 85%, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.17) 10%, rgba(255, 255, 255, 0.15) 20%, rgba(255, 255, 255, 0.12) 30%, rgba(255, 255, 255, 0.10) 40%, rgba(255, 255, 255, 0.08) 50%, rgba(255, 255, 255, 0.06) 60%, rgba(255, 255, 255, 0.04) 70%, rgba(255, 255, 255, 0.03) 80%, rgba(255, 255, 255, 0.01) 90%, transparent 100%);
+}
+
+
+
+/* 移除动画，使光晕静态显示 */
+
+#page-header.post-bg #post-info {
+  position: relative;
+  z-index: 10;
+}
+
+/* 确保波浪动画在正确位置 */
+#page-header.post-bg .main-hero-waves-area {
+  position: absolute !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  z-index: 5 !important;
+  pointer-events: none !important;
+}
+
+/* 确保导航栏在最上层 */
+#page-header #nav {
+  position: relative;
+  z-index: 100;
+}
+
+/* 响应式设计 */
+@media (max-width: 768px) {
+  #page-header.post-bg.has-glow-effect::after {
+    width: 300px;
+    height: 300px;
+    bottom: -100px;
+    right: -100px;
+  }
+}
+
+@media (max-width: 480px) {
+  #page-header.post-bg.has-glow-effect::after {
+    width: 250px;
+    height: 250px;
+    bottom: -80px;
+    right: -80px;
+  }
+}</style><!-- hexo injector head_end start --><link rel="stylesheet" href="/css/categorybar.css"><link rel="stylesheet" href="/css/clock-custom.css?v=20250914" /><!-- hexo injector head_end end --><meta name="generator" content="Hexo 8.1.2">
+    <script>
+      window.APLAYER_BREATHING_LIGHT = true;
+    </script>
+  </head><body><div id="loading-box" onclick="document.getElementById(&quot;loading-box&quot;).classList.add(&quot;loaded&quot;)"><div class="loading-bg"><div class="loading-img" style="background-color: #ffffff !important;"></div><div class="loading-progress-bar"><div class="loading-progress-fill"></div></div></div></div><script>const preloader = {
+  progressFill: null,
+  progressInterval: null,
+  currentProgress: 0,
+  
+  updateProgress: (progress) => {
+    if (!preloader.progressFill) {
+      preloader.progressFill = document.querySelector('.loading-progress-fill');
+    }
+    if (preloader.progressFill) {
+      preloader.currentProgress = Math.min(progress, 100);
+      preloader.progressFill.style.width = preloader.currentProgress + '%';
+    }
+  },
+  
+  startProgress: () => {
+    // 清除之前的interval
+    if (preloader.progressInterval) {
+      clearInterval(preloader.progressInterval);
+      preloader.progressInterval = null;
+    }
+    
+    preloader.progressFill = document.querySelector('.loading-progress-fill');
+    preloader.currentProgress = 0;
+    
+    // 强制从0开始
+    if (preloader.progressFill) {
+      preloader.progressFill.style.transition = 'none';
+      preloader.progressFill.style.width = '0%';
+      // 强制重绘
+      preloader.progressFill.offsetHeight;
+      preloader.progressFill.style.transition = '';
+    }
+    
+    // 模拟加载进度
+    let progress = 0;
+    preloader.progressInterval = setInterval(() => {
+      if (progress < 90) {
+        progress += Math.random() * 10;
+        preloader.updateProgress(progress);
+      }
+    }, 200);
+  },
+  
+  endLoading: () => {
+    if (preloader.progressInterval) {
+      clearInterval(preloader.progressInterval);
+      preloader.progressInterval = null;
+    }
+    preloader.updateProgress(100);
+    
+    setTimeout(() => {
+      document.body.style.overflow = '';
+      document.getElementById('loading-box').classList.add("loaded");
+    }, 150);
+  },
+  
+  initLoading: () => {
+    document.body.style.overflow = '';
+    const loadingBox = document.getElementById('loading-box');
+    loadingBox.classList.remove("loaded");
+    loadingBox.style.display = 'block';
+    preloader.startProgress();
+  }
+}
+
+// 页面首次加载 - 等待DOM准备好
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => {
+    preloader.startProgress();
+  });
+} else {
+  preloader.startProgress();
+}
+
+window.addEventListener('load', () => { preloader.endLoading() })
+
+if (true) {
+  document.addEventListener('pjax:send', () => { preloader.initLoading() })
+  document.addEventListener('pjax:complete', () => { 
+    setTimeout(() => { preloader.endLoading() }, 50)
+  })
+}</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="sidebar-avatar-wrapper"><div class="avatar-img text-center"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/logo.svg" onerror="onerror=null;src='/img/placeholder-minimal.svg'" alt="avatar"/></div></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">11</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">34</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">4</div></a></div><div class="menus_items visible"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fa fa-bookmark"></i><span> 博文</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/categories/"><i class="fa-fw fa fa-archive"></i><span> 分类</span></a></li><li><a class="site-page child" href="/tags/"><i class="fa-fw fa fa-tags"></i><span> 标签</span></a></li><li><a class="site-page child" href="/archives/"><i class="fa-fw fa fa-folder-open"></i><span> 归档</span></a></li></ul></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-link"></i><span> 友链</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" target="_blank" rel="noopener" href="https://foreverblog.cn/go.html"><i class="fa-fw fa fa-circle"></i><span> 虫洞</span></a></li><li><a class="site-page child" target="_blank" rel="noopener" href="https://tool.magisd.com"><i class="fa-fw fas fa-tools"></i><span> 工具站</span></a></li><li><a class="site-page child" target="_blank" rel="noopener" href="https://card.magisd.com"><i class="fa-fw fas fa-gamepad"></i><span> 游戏站</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于我</span></a></div></div></div></div><div class="page" id="body-wrap"><header class="full_page" id="page-header" style="background-image: url(/img/bg.jpg);" data-cover-img="" data-theme-color=""><div id="page-header-decoration"></div><nav id="nav"><span id="blog-info"><a href="/" title="回到主页"><img class="site-icon" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/magi.ico"><span class="site-name">Magi</span></a></span><div id="menus"></div><div class="menus_items visible"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fa fa-bookmark"></i><span> 博文</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/categories/"><i class="fa-fw fa fa-archive"></i><span> 分类</span></a></li><li><a class="site-page child" href="/tags/"><i class="fa-fw fa fa-tags"></i><span> 标签</span></a></li><li><a class="site-page child" href="/archives/"><i class="fa-fw fa fa-folder-open"></i><span> 归档</span></a></li></ul></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-link"></i><span> 友链</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" target="_blank" rel="noopener" href="https://foreverblog.cn/go.html"><i class="fa-fw fa fa-circle"></i><span> 虫洞</span></a></li><li><a class="site-page child" target="_blank" rel="noopener" href="https://tool.magisd.com"><i class="fa-fw fas fa-tools"></i><span> 工具站</span></a></li><li><a class="site-page child" target="_blank" rel="noopener" href="https://card.magisd.com"><i class="fa-fw fas fa-gamepad"></i><span> 游戏站</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于我</span></a></div></div><center id="name-container"><a id="page-name" href="javascript:btf.scrollToDest(0, 500)">PAGE_NAME</a></center><div id="menus"><div id="search-button"><span class="site-page social-icon search" data-tooltip="搜索"><i class="fas fa-search fa-fw"></i></span></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></nav><div id="site-info"><h1 id="site-title">Magi</h1><div id="site-subtitle"><span id="subtitle"></span></div><div id="site_social_icons"><a class="social-icon" href="https://github.com/drlpg" target="_blank" title="Github"><i class="fab fa-github"></i></a><a class="social-icon" href="mailto:danranlpg@163.com" target="_blank" title="Email"><i class="fas fa-envelope"></i></a></div></div><div id="scroll-down"><i class="fas fa-angle-down scroll-down-effects"></i></div></header><main class="layout" id="content-inner"><div class="recent-posts nc" id="recent-posts"><div class="recent-post-items"><div class="recent-post-item"><div class="post_cover left"><a href="/posts/postgres-backup-restore-pitr/" title="PostgreSQL 备份与恢复实战：从 pg_dump 到任意时间点恢复（PITR）"><img class="post-bg" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/postgres-backup-restore-pitr-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="PostgreSQL 备份与恢复实战：从 pg_dump 到任意时间点恢复（PITR）"></a></div><div class="recent-post-info"><a class="article-title" href="/posts/postgres-backup-restore-pitr/" title="PostgreSQL 备份与恢复实战：从 pg_dump 到任意时间点恢复（PITR）">PostgreSQL 备份与恢复实战：从 pg_dump 到任意时间点恢复（PITR）</a><div class="article-meta-wrap"><span class="post-meta-date"><i class="far fa-calendar-alt"></i><span class="article-meta-label">发表于</span><time datetime="2026-12-10T17:53:00.000Z" title="发表于 2026-12-11 01:53:00">2026-12-11</time></span><span class="article-meta"><span class="article-meta-separator">|</span><i class="fas fa-inbox"></i><a class="article-meta__categories" href="/categories/%E5%90%8E%E7%AB%AF/">后端</a></span></div><div class="content">数据库出问题的方式有很多种：误删一张表、一条 UPDATE 忘写 WHERE、磁盘坏了、服务器被删库跑路。上一篇文章讲的是让数据库跑得快，这一篇讲的是数据库出事之后怎么活过来。 备份这件事有个残酷的真相：没恢复过的备份，等于没有备份。很多人定时跑着 pg_dump、磁盘上躺着一堆 .dump 文件，真到要用的时候才发现：文件损坏了、角色没备份、恢复命令记错了、恢复出来是三个月前的数据。 本文给一套可以直接照做的落地流程：先定指标 → 逻辑备份 → WAL 归档 + PITR → 定时自动化 → 恢复演练。环境以自托管 PostgreSQL 为准，Docker 部署同样适用；截至 2026 年 12 月，PostgreSQL 18 是当前大版本，最新小版本为 18.7，文中命令在 15 及以上版本均可使用（个别注明的地方除外）。 第一步：先定两个指标，RPO 和 RTO动手写备份脚本之前，先回答两个问题，答案决定你要用什么方案、花多少成本： RPO（Recovery Point Objective，恢复点目标）：能接受丢多少数据。 每天凌晨备份一次，RPO 就是最多 24...</div></div></div><div class="recent-post-item"><div class="post_cover right"><a href="/posts/redis-cache-practice/" title="Redis 缓存实战：从 Cache-Aside 到防击穿的三道防线"><img class="post-bg" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/redis-cache-practice-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="Redis 缓存实战：从 Cache-Aside 到防击穿的三道防线"></a></div><div class="recent-post-info"><a class="article-title" href="/posts/redis-cache-practice/" title="Redis 缓存实战：从 Cache-Aside 到防击穿的三道防线">Redis 缓存实战：从 Cache-Aside 到防击穿的三道防线</a><div class="article-meta-wrap"><span class="post-meta-date"><i class="far fa-calendar-alt"></i><span class="article-meta-label">发表于</span><time datetime="2026-12-06T17:53:00.000Z" title="发表于 2026-12-07 01:53:00">2026-12-07</time></span><span class="article-meta"><span class="article-meta-separator">|</span><i class="fas fa-inbox"></i><a class="article-meta__categories" href="/categories/%E5%90%8E%E7%AB%AF/">后端</a></span></div><div class="content">数据库变慢的时候，上一篇文章讲的是修 SQL 本身。但有另一类慢，SQL 再怎么优化也快不起来：同一条查询每秒被调用几百次，查的还是同一批几乎不变的数据。这种场景的正确解法不是继续压榨数据库，而是把结果放到 Redis 里，让数据库只服务真正的写请求和冷数据。 Redis 是内存数据库，读写的耗时在微秒到 1 毫秒量级，比走磁盘的数据库快一到两个数量级。本文给一套可以直接照做的落地流程：缓存什么 → 怎么写 → 内存怎么管 → 三个经典故障怎么防 → 失效怎么做 → 上线怎么验收。环境以自托管 Redis 为准，代码用 Node.js + ioredis；截至 2026 年 12 月，Redis 最新稳定版为 8.12，8.2 是长期支持（LTS）版本，文中命令在 7.0 及以上版本均可使用。 第一步：先想清楚缓存什么不是所有数据都值得缓存。决定缓存之前，先拿三条标准过一遍： 1. 读多写少。 缓存的收益来自”一次写入、多次读取”。文章详情、商品信息、排行榜、配置项都是典型；每秒都在变的实时库存、订单状态就不适合——缓存还没捂热就失效了，等于白写。 2. 能容忍短暂过期。...</div></div></div><div class="recent-post-item"><div class="post_cover left"><a href="/posts/postgres-slow-query-optimization/" title="PostgreSQL 慢查询优化实战：先定位真凶，再读执行计划，最后动索引"><img class="post-bg" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/postgres-slow-query-optimization-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="PostgreSQL 慢查询优化实战：先定位真凶，再读执行计划，最后动索引"></a></div><div class="recent-post-info"><a class="article-title" href="/posts/postgres-slow-query-optimization/" title="PostgreSQL 慢查询优化实战：先定位真凶，再读执行计划，最后动索引">PostgreSQL 慢查询优化实战：先定位真凶，再读执行计划，最后动索引</a><div class="article-meta-wrap"><span class="post-meta-date"><i class="far fa-calendar-alt"></i><span class="article-meta-label">发表于</span><time datetime="2026-12-03T17:53:00.000Z" title="发表于 2026-12-04 01:53:00">2026-12-04</time></span><span class="article-meta"><span class="article-meta-separator">|</span><i class="fas fa-inbox"></i><a class="article-meta__categories" href="/categories/%E5%90%8E%E7%AB%AF/">后端</a></span></div><div class="content">数据库变慢的时候，最常见的第一反应是加机器、加内存、加连接池。但多数中小项目的慢查询，根源是一两条 SQL 在全表扫描，或者索引建了却没生效。机器只能把全表扫描跑得快一点，修不好写法本身的问题。 本文给一套可以直接照做的排查流程：定位 → 读执行计划 → 动索引 → 避坑 → 日常维护。环境以自托管 PostgreSQL 为准，SQL 写法适用于 14 及以上版本；文中提到的 PostgreSQL 19（2026 年 11 月 19 日发布）新特性会单独标注。 第一步：定位真凶，别凭感觉猜优化之前先回答一个问题：到底是哪条 SQL 最慢？凭感觉猜，十有八九会猜错——真正耗时的往往不是单次最慢的那条，而是调用量最大的那条。 PostgreSQL 自带 pg_stat_statements 扩展，专门干这件事：按归一化后的 SQL 文本聚合统计每条语句的调用次数与总耗时。 开启它在 postgresql.conf 里加三行： 123shared_preload_libraries =...</div></div></div><div class="recent-post-item"><div class="post_cover right"><a href="/posts/nextjs-cache-components-guide/" title="Next.js 缓存从 15 到 16，默认不缓存之后，到底该怎么缓存？"><img class="post-bg" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/nextjs-cache-components-guide-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="Next.js 缓存从 15 到 16，默认不缓存之后，到底该怎么缓存？"></a></div><div class="recent-post-info"><a class="article-title" href="/posts/nextjs-cache-components-guide/" title="Next.js 缓存从 15 到 16，默认不缓存之后，到底该怎么缓存？">Next.js 缓存从 15 到 16，默认不缓存之后，到底该怎么缓存？</a><div class="article-meta-wrap"><span class="post-meta-date"><i class="far fa-calendar-alt"></i><span class="article-meta-label">发表于</span><time datetime="2026-11-29T17:53:00.000Z" title="发表于 2026-11-30 01:53:00">2026-11-30</time></span><span class="article-meta"><span class="article-meta-separator">|</span><i class="fas fa-inbox"></i><a class="article-meta__categories" href="/categories/%E5%89%8D%E7%AB%AF/">前端</a></span></div><div class="content">用 Next.js App Router 写过项目的人，大概率都被缓存坑过一次：明明数据库里的数据已经改了，页面刷新还是旧的；或者反过来，明明想缓存提速，线上每次请求都在重新查库。 根源不在你写错了代码，而在框架的默认值三年里翻了两次。14 是”默认全缓存”，15 改成”默认不缓存”，16 又换了一套全新的显式模型。网上搜到的缓存教程常常不标版本，照着 14 的写法在 16 上跑，行为完全不一样。 本文按版本讲清这件事。环境以 App Router 为准，截至 2026 年 11 月底，Next.js 最新稳定版是 16.4.x（npm 上 next@latest 为 16.4.6）。如果你还在 15 上，文中的 15 一节直接可用；如果正准备升 16，最后一节是检查清单。 先建立心智模型：四层缓存Next.js 的缓存不是一个开关，而是四层各司其职的机制。先记住这张表，后面所有行为都能对上号：    缓存层 存什么 存在哪 活多久    请求记忆化（Request Memoization） 同一次渲染里重复的 GET...</div></div></div><div class="recent-post-item"><div class="post_cover left"><a href="/posts/uptime-kuma-selfhosted-monitoring/" title="网站上线了，怎么知道它挂了？用 Uptime Kuma 自建服务监控"><img class="post-bg" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/uptime-kuma-selfhosted-monitoring-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="网站上线了，怎么知道它挂了？用 Uptime Kuma 自建服务监控"></a></div><div class="recent-post-info"><a class="article-title" href="/posts/uptime-kuma-selfhosted-monitoring/" title="网站上线了，怎么知道它挂了？用 Uptime Kuma 自建服务监控">网站上线了，怎么知道它挂了？用 Uptime Kuma 自建服务监控</a><div class="article-meta-wrap"><span class="post-meta-date"><i class="far fa-calendar-alt"></i><span class="article-meta-label">发表于</span><time datetime="2026-11-26T17:53:00.000Z" title="发表于 2026-11-27 01:53:00">2026-11-27</time></span><span class="article-meta"><span class="article-meta-separator">|</span><i class="fas fa-inbox"></i><a class="article-meta__categories" href="/categories/%E9%83%A8%E7%BD%B2/">部署</a></span></div><div class="content">前面几篇把网站从零部署到了线上：Docker 多阶段构建瘦镜像、docker-compose 编排 Next.js + Postgres + Redis、Nginx 反向代理、Let’s Encrypt 配 HTTPS。站点跑起来了，但还有一个问题没解决——它半夜挂了，你怎么知道？ 最常见的发现方式是用户先发现：群里有人说网站打不开了，你才后知后觉去重启。监控要解决的就是这个：服务一出问题，几十秒内通知到你；恢复了，再通知你一声。 方案有两个：用现成的 SaaS（比如 UptimeRobot，免费版对个人够用），或者自己搭一个开源的。本文讲后者——Uptime Kuma。它是一个单容器的开源监控工具，GitHub 约 9.2 万 star，Docker Hub 拉取超 1.9 亿次，功能足够个人和小团队用：HTTP、TCP、Ping、关键字、Push 心跳等多种监控类型，Telegram、Discord、邮件等几十种通知渠道，还能生成对外展示的状态页。整个部署十分钟左右，正好接上前面几篇的 Docker + Nginx + HTTPS...</div></div></div><div class="recent-post-item"><div class="post_cover right"><a href="/posts/nginx-letsencrypt-https-certbot/" title="Nginx + Let's Encrypt：给网站配上 HTTPS，证书自动续期不用管"><img class="post-bg" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/nginx-letsencrypt-https-certbot-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="Nginx + Let's Encrypt：给网站配上 HTTPS，证书自动续期不用管"></a></div><div class="recent-post-info"><a class="article-title" href="/posts/nginx-letsencrypt-https-certbot/" title="Nginx + Let's Encrypt：给网站配上 HTTPS，证书自动续期不用管">Nginx + Let's Encrypt：给网站配上 HTTPS，证书自动续期不用管</a><div class="article-meta-wrap"><span class="post-meta-date"><i class="far fa-calendar-alt"></i><span class="article-meta-label">发表于</span><time datetime="2026-11-22T17:53:00.000Z" title="发表于 2026-11-23 01:53:00">2026-11-23</time></span><span class="article-meta"><span class="article-meta-separator">|</span><i class="fas fa-inbox"></i><a class="article-meta__categories" href="/categories/%E9%83%A8%E7%BD%B2/">部署</a></span></div><div class="content">上一篇讲了怎么用 Nginx 给 Next.js 应用做反向代理，但那篇文章里的站点跑的还是 HTTP。HTTP 有两个现实问题：浏览器会在地址栏标“不安全”，用户不敢输密码、填表单；搜索引擎也明确把 HTTPS 作为排名信号之一。好在今天给网站上 HTTPS 不用再花钱买证书——Let’s Encrypt 免费签发，Certbot 全程自动，一台服务器十分钟就能搞定。 下面以前一篇的 Nginx 站点为例，从零配到自动续期。 先确认三个前置条件动手之前先把这三件事对上，缺一个后面都会卡住：  域名已经解析到这台服务器。用 dig +short example.com 或 ping example.com 看返回的 IP 是不是服务器的公网 IP。域名没解析过来，Let’s Encrypt 连不上你的服务器，验证一定失败。 Nginx 在跑，且 80 端口对外放行。Let’s Encrypt 用 HTTP-01 方式验证域名所有权：它会在你的服务器上放一个临时文件，再从公网经 80 端口来取。防火墙（UFW、云厂商安全组）把 80 封了，验证就过不去。配好 HTTPS 之后...</div></div></div><div class="recent-post-item"><div class="post_cover left"><a href="/posts/docker-compose-nextjs-postgres-redis/" title="Docker Compose 实战：一个文件编排 Next.js + PostgreSQL + Redis"><img class="post-bg" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/docker-compose-nextjs-postgres-redis-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="Docker Compose 实战：一个文件编排 Next.js + PostgreSQL + Redis"></a></div><div class="recent-post-info"><a class="article-title" href="/posts/docker-compose-nextjs-postgres-redis/" title="Docker Compose 实战：一个文件编排 Next.js + PostgreSQL + Redis">Docker Compose 实战：一个文件编排 Next.js + PostgreSQL + Redis</a><div class="article-meta-wrap"><span class="post-meta-date"><i class="far fa-calendar-alt"></i><span class="article-meta-label">发表于</span><time datetime="2026-11-19T17:53:00.000Z" title="发表于 2026-11-20 01:53:00">2026-11-20</time></span><span class="article-meta"><span class="article-meta-separator">|</span><i class="fas fa-inbox"></i><a class="article-meta__categories" href="/categories/%E9%83%A8%E7%BD%B2/">部署</a></span></div><div class="content">上一篇讲了怎么把 Next.js 应用瘦身成一个 200MB 左右的生产镜像。但一个真实的 Web 应用很少只有一个容器：应用本身要连数据库，数据库前面往往还要一个缓存。三个容器各自 docker run 也能跑起来，但启动顺序、网络互通、数据持久化、环境变量很快就会变成一堆容易写错的长命令。 Docker Compose 就是为这件事存在的：一份 YAML 描述整个应用栈，一条命令启动全部服务。下面用 Next.js + PostgreSQL + Redis 这套最常见的组合，写一份能直接用的编排。 先分清两个容易混的概念开始写文件之前，先把两个最常见的坑说清楚，后面的写法都建立在这上面。 第一，命令是 docker compose（空格），不是 docker-compose（连字符）。带连字符的是 Python 写的 Compose v1，已于 2023 年 7 月停止维护；现在的 Compose v2 是 Docker CLI 的内置插件，写法是空格。如果你的机器上 docker compose version 能输出版本号，用的就是新版。 第二，Compose...</div></div></div><div class="recent-post-item"><div class="post_cover right"><a href="/posts/docker-multistage-nextjs-image/" title="Docker 多阶段构建：把 Next.js 生产镜像从 1GB+ 瘦到 200MB 以内"><img class="post-bg" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/docker-multistage-nextjs-image-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="Docker 多阶段构建：把 Next.js 生产镜像从 1GB+ 瘦到 200MB 以内"></a></div><div class="recent-post-info"><a class="article-title" href="/posts/docker-multistage-nextjs-image/" title="Docker 多阶段构建：把 Next.js 生产镜像从 1GB+ 瘦到 200MB 以内">Docker 多阶段构建：把 Next.js 生产镜像从 1GB+ 瘦到 200MB 以内</a><div class="article-meta-wrap"><span class="post-meta-date"><i class="far fa-calendar-alt"></i><span class="article-meta-label">发表于</span><time datetime="2026-11-15T17:53:00.000Z" title="发表于 2026-11-16 01:53:00">2026-11-16</time></span><span class="article-meta"><span class="article-meta-separator">|</span><i class="fas fa-inbox"></i><a class="article-meta__categories" href="/categories/%E9%83%A8%E7%BD%B2/">部署</a></span></div><div class="content">给 Next.js 应用写 Dockerfile，最常见的写法是这样的： 12345FROM node:26WORKDIR /appCOPY . .RUN npm ci &amp;&amp; npm run buildCMD [&quot;npm&quot;, &quot;start&quot;]  能跑，但镜像动不动就 1GB 以上。原因不难猜：源码、构建工具、开发依赖、整份 node_modules 全打进去了——而运行时真正需要的，只是一小部分。 瘦身的办法是两件套：Next.js 的 standalone 输出 + Docker 多阶段构建。下面按这个顺序讲。 第一步：打开 standalone 输出默认情况下，next build 假设运行时整份 node_modules 都在。打开 output: &#39;standalone&#39; 后，构建会追踪每条路由实际用到的文件，只把这些文件和一个精简的 server.js 复制到 .next/standalone/ 里： 12345// next.config.tsconst nextConfig = &#123; ...</div></div></div><div class="recent-post-item"><div class="post_cover left"><a href="/posts/nginx-nextjs-reverse-proxy/" title="Nginx 反向代理实战：给 Next.js 应用做生产级部署"><img class="post-bg" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/nginx-nextjs-reverse-proxy-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="Nginx 反向代理实战：给 Next.js 应用做生产级部署"></a></div><div class="recent-post-info"><a class="article-title" href="/posts/nginx-nextjs-reverse-proxy/" title="Nginx 反向代理实战：给 Next.js 应用做生产级部署">Nginx 反向代理实战：给 Next.js 应用做生产级部署</a><div class="article-meta-wrap"><span class="post-meta-date"><i class="far fa-calendar-alt"></i><span class="article-meta-label">发表于</span><time datetime="2026-11-12T17:53:00.000Z" title="发表于 2026-11-13 01:53:00">2026-11-13</time></span><span class="article-meta"><span class="article-meta-separator">|</span><i class="fas fa-inbox"></i><a class="article-meta__categories" href="/categories/%E9%83%A8%E7%BD%B2/">部署</a></span></div><div class="content">Next.js 应用在生产环境通常跑成一个 Node 进程（next start 或 standalone 的 node server.js），默认监听 3000 端口。直接把 3000 端口暴露到公网能跑，但有三个问题：没有 HTTPS、静态资源没有缓存策略、慢客户端和长耗时请求会直接拖住 Node 进程。 正确的做法是在前面放一层 Nginx 做反向代理：Nginx 对外只开 80&#x2F;443，负责 TLS、压缩、缓存和超时控制；Node 进程只监听本机回环地址，专心渲染和跑接口。本文给出一份可直接套用的配置。 架构：请求是怎么走的12浏览器 --HTTPS 443--&gt; Nginx --HTTP--&gt; 127.0.0.1:3000 (Next.js)                    (TLS / 压缩 / 缓存 / 超时)  要点只有一个：公网只能访问到 Nginx，3000 端口不对公网开放。云服务器的安全组&#x2F;防火墙只放行 80 和 443；如果是 Docker 部署，端口映射写成 -p...</div></div></div><div class="recent-post-item"><div class="post_cover right"><a href="/posts/hexo-actions-deploy/" title="GitHub Actions 自动部署 Hexo 博客到 GitHub Pages"><img class="post-bg" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/hexo-actions-deploy-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="GitHub Actions 自动部署 Hexo 博客到 GitHub Pages"></a></div><div class="recent-post-info"><a class="article-title" href="/posts/hexo-actions-deploy/" title="GitHub Actions 自动部署 Hexo 博客到 GitHub Pages">GitHub Actions 自动部署 Hexo 博客到 GitHub Pages</a><div class="article-meta-wrap"><span class="post-meta-date"><i class="far fa-calendar-alt"></i><span class="article-meta-label">发表于</span><time datetime="2026-11-08T17:53:00.000Z" title="发表于 2026-11-09 01:53:00">2026-11-09</time></span><span class="article-meta"><span class="article-meta-separator">|</span><i class="fas fa-inbox"></i><a class="article-meta__categories" href="/categories/%E9%83%A8%E7%BD%B2/">部署</a></span></div><div class="content">写 Hexo 博客最烦的环节不是写文章，而是部署：本地 hexo clean &amp;&amp; hexo generate &amp;&amp; hexo deploy 三连击，换台电脑还要重装环境、重新配 Token，偶尔还会在部署那一步翻车。 更省事的做法是把部署交给 GitHub Actions：博客源码推到 GitHub，Actions 自动构建、自动发布。之后写文章的流程只剩两步：写 Markdown，git push。本文以官方文档为准，给出一份可直接照抄的工作流配置。 为什么用 GitHub Actions，而不是 hexo deploy   方式 优点 缺点    hexo deploy 一命令部署 本地一条命令搞定 需装 hexo-deployer-git、配 Token，换电脑要重配   GitHub Actions 自动部署 推送即发布，不依赖本地环境，私有仓库同样可用 首次要写一份工作流文件   如果你已经把博客源码放在 GitHub 上，Actions 是更省心的选择；如果你不想把源码上传到...</div></div></div></div><nav id="pagination"><div class="pagination"><span class="page-number current">1</span><a class="page-number" href="/page/2/#content-inner">2</a><a class="extend next" rel="next" href="/page/2/#content-inner"><i class="fas fa-chevron-right fa-fw"></i></a></div></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="greeting-message" id="greeting-message"></div><div class="avatar-container"><div class="avatar-img"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/logo.svg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="avatar"/></div><div class="avatar-description">个人博客，分享日常、博客部署等相关技术经验~</div><div class="sr-only">Magi 的前端、全栈、生活与部署运维分享。</div></div><div class="author-info"><div class="author-info-name">Magi</div><div class="author-info-description">Magi 的前端、全栈、生活与部署运维分享。</div></div><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/drlpg" target="_blank" title="Github"><i class="fab fa-github"></i></a><a class="social-icon" href="mailto:danranlpg@163.com" target="_blank" title="Email"><i class="fas fa-envelope"></i></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/drlpg"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">...</div></div><div class="sticky_layout"><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/posts/postgres-backup-restore-pitr/" title="PostgreSQL 备份与恢复实战：从 pg_dump 到任意时间点恢复（PITR）"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/postgres-backup-restore-pitr-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="PostgreSQL 备份与恢复实战：从 pg_dump 到任意时间点恢复（PITR）"/></a><div class="content"><a class="title" href="/posts/postgres-backup-restore-pitr/" title="PostgreSQL 备份与恢复实战：从 pg_dump 到任意时间点恢复（PITR）">PostgreSQL 备份与恢复实战：从 pg_dump 到任意时间点恢复（PITR）</a><time datetime="2026-12-10T17:53:00.000Z" title="发表于 2026-12-11 01:53:00">2026-12-11</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/redis-cache-practice/" title="Redis 缓存实战：从 Cache-Aside 到防击穿的三道防线"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/redis-cache-practice-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="Redis 缓存实战：从 Cache-Aside 到防击穿的三道防线"/></a><div class="content"><a class="title" href="/posts/redis-cache-practice/" title="Redis 缓存实战：从 Cache-Aside 到防击穿的三道防线">Redis 缓存实战：从 Cache-Aside 到防击穿的三道防线</a><time datetime="2026-12-06T17:53:00.000Z" title="发表于 2026-12-07 01:53:00">2026-12-07</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/postgres-slow-query-optimization/" title="PostgreSQL 慢查询优化实战：先定位真凶，再读执行计划，最后动索引"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/postgres-slow-query-optimization-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="PostgreSQL 慢查询优化实战：先定位真凶，再读执行计划，最后动索引"/></a><div class="content"><a class="title" href="/posts/postgres-slow-query-optimization/" title="PostgreSQL 慢查询优化实战：先定位真凶，再读执行计划，最后动索引">PostgreSQL 慢查询优化实战：先定位真凶，再读执行计划，最后动索引</a><time datetime="2026-12-03T17:53:00.000Z" title="发表于 2026-12-04 01:53:00">2026-12-04</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/nextjs-cache-components-guide/" title="Next.js 缓存从 15 到 16，默认不缓存之后，到底该怎么缓存？"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/nextjs-cache-components-guide-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="Next.js 缓存从 15 到 16，默认不缓存之后，到底该怎么缓存？"/></a><div class="content"><a class="title" href="/posts/nextjs-cache-components-guide/" title="Next.js 缓存从 15 到 16，默认不缓存之后，到底该怎么缓存？">Next.js 缓存从 15 到 16，默认不缓存之后，到底该怎么缓存？</a><time datetime="2026-11-29T17:53:00.000Z" title="发表于 2026-11-30 01:53:00">2026-11-30</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/uptime-kuma-selfhosted-monitoring/" title="网站上线了，怎么知道它挂了？用 Uptime Kuma 自建服务监控"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/uptime-kuma-selfhosted-monitoring-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="网站上线了，怎么知道它挂了？用 Uptime Kuma 自建服务监控"/></a><div class="content"><a class="title" href="/posts/uptime-kuma-selfhosted-monitoring/" title="网站上线了，怎么知道它挂了？用 Uptime Kuma 自建服务监控">网站上线了，怎么知道它挂了？用 Uptime Kuma 自建服务监控</a><time datetime="2026-11-26T17:53:00.000Z" title="发表于 2026-11-27 01:53:00">2026-11-27</time></div></div></div></div><div class="card-widget card-categories"><div class="item-headline">
+            <i class="fas fa-folder-open"></i>
+            <span>分类</span>
+            
+          </div>
+          <ul class="card-category-list expandBtn" id="aside-cat-list">
+            <li class="card-category-list-item "><a class="card-category-list-link" href="/categories/API/"><span class="card-category-list-name">API</span><span class="card-category-list-count">1</span></a></li><li class="card-category-list-item "><a class="card-category-list-link" href="/categories/%E5%89%8D%E7%AB%AF/"><span class="card-category-list-name">前端</span><span class="card-category-list-count">1</span></a></li><li class="card-category-list-item "><a class="card-category-list-link" href="/categories/%E5%90%8E%E7%AB%AF/"><span class="card-category-list-name">后端</span><span class="card-category-list-count">3</span></a></li><li class="card-category-list-item "><a class="card-category-list-link" href="/categories/%E9%83%A8%E7%BD%B2/"><span class="card-category-list-name">部署</span><span class="card-category-list-count">6</span></a></li>
+          </ul></div><div class="card-widget card-tags"><div class="item-headline"><i class="fas fa-tags"></i><span>标签</span></div><div class="card-tag-cloud"><a href="/tags/docker/">docker<span class="tag-count">3</span></a><a href="/tags/nextjs/">nextjs<span class="tag-count">4</span></a><a href="/tags/%E9%95%9C%E5%83%8F%E4%BC%98%E5%8C%96/">镜像优化<span class="tag-count">1</span></a><a href="/tags/%E9%83%A8%E7%BD%B2/">部署<span class="tag-count">2</span></a><a href="/tags/hexo/">hexo<span class="tag-count">1</span></a><a href="/tags/github-actions/">github-actions<span class="tag-count">1</span></a><a href="/tags/github-pages/">github-pages<span class="tag-count">1</span></a><a href="/tags/nginx/">nginx<span class="tag-count">3</span></a><a href="/tags/%E5%8F%8D%E5%90%91%E4%BB%A3%E7%90%86/">反向代理<span class="tag-count">1</span></a><a href="/tags/https/">https<span class="tag-count">2</span></a><a href="/tags/docker-compose/">docker-compose<span class="tag-count">1</span></a><a href="/tags/postgresql/">postgresql<span class="tag-count">3</span></a><a href="/tags/redis/">redis<span class="tag-count">2</span></a><a href="/tags/%E7%BC%93%E5%AD%98/">缓存<span class="tag-count">2</span></a><a href="/tags/app-router/">app-router<span class="tag-count">1</span></a><a href="/tags/cache-components/">cache-components<span class="tag-count">1</span></a><a href="/tags/%E6%80%A7%E8%83%BD%E4%BC%98%E5%8C%96/">性能优化<span class="tag-count">3</span></a><a href="/tags/letsencrypt/">letsencrypt<span class="tag-count">1</span></a><a href="/tags/certbot/">certbot<span class="tag-count">1</span></a><a href="/tags/ssl/">ssl<span class="tag-count">1</span></a><a href="/tags/%E5%A4%87%E4%BB%BD/">备份<span class="tag-count">1</span></a><a href="/tags/pg-dump/">pg_dump<span class="tag-count">1</span></a><a href="/tags/PITR/">PITR<span class="tag-count">1</span></a><a href="/tags/WAL/">WAL<span class="tag-count">1</span></a><a href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/">数据库<span class="tag-count">1</span></a><a href="/tags/%E6%85%A2%E6%9F%A5%E8%AF%A2/">慢查询<span class="tag-count">1</span></a><a href="/tags/%E7%B4%A2%E5%BC%95/">索引<span class="tag-count">1</span></a><a href="/tags/explain/">explain<span class="tag-count">1</span></a><a href="/tags/cache-aside/">cache-aside<span class="tag-count">1</span></a><a href="/tags/nodejs/">nodejs<span class="tag-count">1</span></a><a href="/tags/uptime-kuma/">uptime-kuma<span class="tag-count">1</span></a><a href="/tags/%E7%9B%91%E6%8E%A7/">监控<span class="tag-count">1</span></a><a href="/tags/telegram/">telegram<span class="tag-count">1</span></a><a href="/tags/api/">api<span class="tag-count">1</span></a></div></div><div class="card-widget card-archives">
+    <div class="item-headline">
+      <i class="fas fa-archive"></i>
+      <span>归档</span>
+      
+    </div>
+    <ul class="card-archive-list">
+  
+      <li class="card-archive-list-item">
+        <a class="card-archive-list-link" href="/archives/2026/12/">
+          <span class="card-archive-list-date">十二月 2026</span>
+          <span class="card-archive-list-count">3</span>
+        </a>
+      </li>
+    
+      <li class="card-archive-list-item">
+        <a class="card-archive-list-link" href="/archives/2026/11/">
+          <span class="card-archive-list-date">十一月 2026</span>
+          <span class="card-archive-list-count">7</span>
+        </a>
+      </li>
+    
+      <li class="card-archive-list-item">
+        <a class="card-archive-list-link" href="/archives/2025/10/">
+          <span class="card-archive-list-date">十月 2025</span>
+          <span class="card-archive-list-count">1</span>
+        </a>
+      </li>
+    </ul></div><div class="card-widget card-webinfo"><div class="item-headline"><i class="fas fa-chart-line"></i><span>网站信息</span></div><div class="webinfo"><div class="webinfo-item"><div class="item-name">文章数目 :</div><div class="item-count">11</div></div><div class="webinfo-item"><div class="item-name">本站总字数 :</div><div class="item-count">31k</div></div><div class="webinfo-item"><div class="item-name">本站访客数 :</div><div class="item-count" id="busuanzi_container_site_uv"><span id="busuanzi_site_uv"><i class="fa-solid fa-spinner fa-spin"></i></span></div></div><div class="webinfo-item"><div class="item-name">本站总浏览量 :</div><div class="item-count" id="busuanzi_container_site_pv"><span id="busuanzi_site_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></div></div><div class="webinfo-item"><div class="item-name">最后更新时间 :</div><div class="item-count" id="last-push-date" data-lastPushDate="2026-12-11T04:17:53.821Z"><i class="fa-solid fa-spinner fa-spin"></i></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-container"><div class="footer-left"><div class="copyright"><span><b>&copy;2024 - 2026</b></span><span><b>&nbsp;&nbsp;By Magi</b></span></div><div id="workboard"></div></div><div class="footer-filing"></div><div class="footer-right"><p id="ghbdages"><a class="github-badge" target="_blank" href="https://hexo.io/" title="博客框架为Hexo_v8.1.2"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/badges/hexo.svg" alt=""/></a><a class="github-badge" target="_blank" href="https://butterfly.js.org/" title="主题版本Butterfly_v5.2.2"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/badges/butterfly.svg" alt=""/></a><a class="github-badge" target="_blank" href="https://vercel.com/" title="本站采用多线部署，主线路托管于Vercel"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/badges/vercel.svg" alt=""/></a><a class="github-badge" target="_blank" href="https://github.com/" title="本网站源码由Github提供存储仓库"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/badges/github.svg" alt=""/></a></p></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><!-- 分享按钮已被移除--><button id="translateLink" type="button" title="简繁转换">繁</button><button id="grayscale-toggle" type="button" title="灰度和明度模式切换">灰</button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button><button id="header-bg-toggle" type="button" title="切换首页背景"><i class="fas fa-image"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button><button id="go-down" type="button" title="直达底部" onclick="btf.scrollToDest(document.body.scrollHeight, 500)"><i class="fas fa-arrow-down"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><script src="/js/tw_cn.js"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>// 仅在移动端启用一言 - 使用全局变量避免 PJAX 重复声明错误
+if (typeof window.isMobile === 'undefined') {
+  window.isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 768;
+}
+if (!window.isMobile) {
+  // 桌面端不执行
+  const subtitleEl = document.getElementById('subtitle');
+  if (subtitleEl) subtitleEl.style.display = 'none';
+} else {
+  // 移动端执行
+  window.typedJSFn = {
+    init: str => {
+      window.typed = new Typed('#subtitle', Object.assign({
+        strings: str,
+        startDelay: 300,
+        typeSpeed: 150,
+        loop: true,
+        backSpeed: 50,
+        backDelay: 2000,
+        showCursor: false,
+      }, null))
+    },
+    run: subtitleType => {
+      if (true) {
+        if (typeof Typed === 'function') {
+          subtitleType()
+        } else {
+          btf.getScript('https://cdn.jsdelivr.net/npm/typed.js/dist/typed.umd.min.js').then(subtitleType)
+        }
+      } else {
+        subtitleType()
+      }
+    }
+  }
+  btf.addGlobalFn('pjaxSendOnce', () => { typed.destroy() }, 'typedDestroy')
+}
+</script><script>if (window.isMobile) {
+  function subtitleType () {
+    fetch('https://v1.hitokoto.cn')
+      .then(response => response.json())
+      .then(data => {
+        if (true) {
+          const from = '出自 ' + data.from
+          const sub = []
+          sub.unshift(data.hitokoto, from)
+          typedJSFn.init(sub)
+        } else {
+          document.getElementById('subtitle').textContent = data.hitokoto
+        }
+      })
+  }
+  typedJSFn.run(subtitleType)
+}
+</script></div><link rel="stylesheet" href="/css/APlayer.css"><link rel="stylesheet" href="/css/APlayer_diy.css"><link rel="stylesheet" href="/css/APlayer_color.css"><link rel="stylesheet" href="/css/music-player-fix.css"><link rel="stylesheet" href="/css/music-context-menu.css"><link rel="stylesheet" href="/css/fix-icons.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/hide-site-title.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/footer-height.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/header-slideshow.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/custom-context-menu.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/hot-comment-popup.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/post-header-center.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/ai-summary.css" media="print" onload="this.media='all'"><script src="/js/console-filter.js" data-cfasync="false"></script><script src="/js/cdn-fallback.js" data-cfasync="false"></script><script src="/js/weather-icons.js?v=20250914" data-cfasync="false"></script><script src="/js/mobile-fix-immediate.js" data-cfasync="false"></script><script src="/js/mobile-viewport-fix.js" data-cfasync="false"></script><script src="/js/rightside-mobile-fix.js" data-cfasync="false"></script><script src="/js/article-dynamic-theme-color.js" data-cfasync="false"></script><script src="/js/aside-dynamic-theme-color.js" data-cfasync="false"></script><script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.all.min.js"></script><script defer src="/js/dynamic-loader.js"></script><script defer src="/js/navigation_bar.js?v=20261107"></script><script defer src="/js/lunar.js"></script><script defer src="/js/day.js"></script><script defer src="/js/image-watermark.js"></script><script defer src="/js/blind-watermark.js"></script><script defer src="/js/runtime.js"></script><script defer src="/js/header-slideshow-simple.js"></script><script defer src="/js/page-card-controller.js"></script><script defer src="/js/page-scroll-fix.js"></script><script defer src="/js/search-tooltip.js"></script><script defer src="/js/greeting-message.js"></script><script defer src="/js/article-color-preloader.js"></script><script defer src="/js/article-first-image-handler.js"></script><script defer src="/js/devtools-detector.js"></script><script defer src="/js/APlayer.js"></script><script defer src="/js/Meting.js"></script><script defer src="/js/music-player-unified.js"></script><script defer src="/js/blind-watermark-verifier.js"></script><script async data-pjax src="/js/anzhiyufunction.js"></script><script async data-pjax src="/js/anzhiyu.js"></script><script async src="/js/anzhiyuOnlyOne.js"></script><script async src="/js/happy-title.js"></script><script defer src="/js/header-bg-toggle.js"></script><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/aplayer/dist/APlayer.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/aplayer/dist/APlayer.min.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/metingjs/dist/Meting.min.js"></script><script>(() => {
+  const destroyAplayer = () => {
+    if (window.aplayers) {
+      for (let i = 0; i < window.aplayers.length; i++) {
+        if (!window.aplayers[i].options.fixed) {
+          window.aplayers[i].destroy()
+        }
+      }
+    }
+  }
+
+  const runMetingJS = () => {
+    typeof loadMeting === 'function' && document.getElementsByClassName('aplayer').length && loadMeting()
+  }
+
+  btf.addGlobalFn('pjaxSend', destroyAplayer, 'destroyAplayer')
+  btf.addGlobalFn('pjaxComplete', loadMeting, 'runMetingJS')
+})()</script><script src="https://cdn.jsdelivr.net/npm/pjax/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      pjax.loadUrl('/404.html')
+    }
+  })
+})()</script><script async data-pjax src="/js/blog-stats-loader.js"></script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div><script defer src="/js/bilibili-bg.js"></script><script src="/js/mobile-gradient-bg.js"></script></div><div id="nav-music" style="position: fixed; bottom: 20px; left: -100%;"><div id="nav-music-hoverTips" onclick="anzhiyu.musicToggle()" title="播放"><i class="fa-solid fa-play music-icon-large"></i></div><meting-js id="13156541985" server="netease" type="playlist" mutex="true" preload="none" theme="var(--anzhiyu-main)" data-lrctype="0" order="list"></meting-js></div><!-- hexo injector body_end start --><script data-pjax>
+    function butterfly_categories_card_injector_config(){
+      var parent_div_git = document.getElementById('recent-posts');
+      var item_html = '<div id="categoryBar"><ul class="categoryBar-list"><li class="categoryBar-list-item" style="background:url();"><a class="categoryBar-list-link" href="/categories/" data-pjax-state="">分类</a><span class="categoryBar-list-count">4</span><span class="categoryBar-list-descr">分类</span></li><li class="categoryBar-list-item" style="background:url();"><a class="categoryBar-list-link" href="/tags/" data-pjax-state="">标签</a><span class="categoryBar-list-count">34</span><span class="categoryBar-list-descr">标签</span></li><li class="categoryBar-list-item" style="background:url();"><a class="categoryBar-list-link" href="/archives/" data-pjax-state="">归档</a><span class="categoryBar-list-count">11</span><span class="categoryBar-list-descr">归档</span></li></ul></div>';
+      parent_div_git.insertAdjacentHTML("afterbegin",item_html)
+      
+      // 手动为动态插入的链接添加点击事件
+      if (typeof Pjax !== 'undefined') {
+        document.querySelectorAll('.categoryBar-list-link').forEach(function(link) {
+          link.addEventListener('click', function(e) {
+            e.preventDefault();
+            var url = this.getAttribute('href');
+            if (window.pjax) {
+              window.pjax.loadUrl(url);
+            } else {
+              window.location.href = url;
+            }
+          });
+        });
+      }
+    }
+    if(document.getElementById('recent-posts') && (location.pathname ==='/' || '/' ==='all')){
+      butterfly_categories_card_injector_config()
+    }
+  </script><script data-pjax>
+  function butterfly_clock_anzhiyu_injector_config(){
+    var parent_div_git = document.getElementsByClassName('sticky_layout')[0];
+    var item_html = '<div class="card-widget card-clock"><div class="card-glass"><div class="card-background"><div class="card-content"><div id="hexo_electric_clock"><div class="clock-loading" id="card-clock-loading" style="display: flex; align-items: center; justify-content: center; background: transparent; padding: 10px 0;"><div style="text-align: center; background: transparent;"><div style="font-size: 14px; opacity: 0.7; background: transparent;">正在加载天气数据...</div></div></div></div></div></div></div></div>';
+    console.log('已挂载butterfly_clock_anzhiyu')
+    if(parent_div_git) {
+      parent_div_git.insertAdjacentHTML("afterbegin",item_html)
+    }
+  }
+  var elist = 'null'.split(',');
+  var cpage = location.pathname;
+  var epage = '/';
+  var qweather_key = 'a17e385cf6d94f078f77b3dde0c2a18c';
+  var gaud_map_key = '5f5c8c34b248d5f76b10b65f8a7fa1d0';
+  var baidu_ak_key = 'undefined';
+  var flag = 0;
+  var clock_rectangle = '116.404000,39.928000';
+  var clock_default_rectangle_enable = 'false';
+
+  for (var i=0;i<elist.length;i++){
+    if (cpage.includes(elist[i])){
+      flag++;
+    }
+  }
+
+  if ((epage ==='all')&&(flag == 0)){
+    butterfly_clock_anzhiyu_injector_config();
+  }
+  else if (epage === cpage){
+    butterfly_clock_anzhiyu_injector_config();
+  }
+  </script><script src="https://nx6yvwhdc7.re.qweatherapi.com/v7/weather/now"></script><script data-pjax src="/js/clock-fix.js?v=20250914"></script><!-- hexo injector body_end end --></body></html>
