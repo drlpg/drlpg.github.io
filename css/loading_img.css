@@ -1,0 +1,42 @@
+/* 加载动画图片样式 */
+#loading-box .loading-img,
+.loading-img {
+  background-color: #ffffff !important;
+  background-image: url("/img/magi_loading.svg") !important;
+  background-repeat: no-repeat !important;
+  background-position: center center !important;
+  /* 缩小加载Logo并居中，为圆形容器四周预留适当留白 */
+  background-size: 60% !important;
+}
+
+/* 全屏加载背景遮罩优化 - 严格限定在视口范围内，杜绝 100vw 导致的 17px 溢出 */
+.loading-bg {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+/* 加载完成后的穿透保护，确保不干扰任何底层滚动与点击 */
+#loading-box.loaded,
+#loading-box.loaded .loading-bg {
+  pointer-events: none !important;
+}
+
+/* 确保加载动画在所有设备上都不会超出 */
+@supports (-webkit-touch-callout: none) {
+  /* iOS Safari 专用 */
+  .loading-bg {
+    -webkit-overflow-scrolling: touch;
+    overflow-x: hidden;
+  }
+}

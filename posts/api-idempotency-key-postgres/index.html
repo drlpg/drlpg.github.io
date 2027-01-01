@@ -1,0 +1,961 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><meta name="referrer" content="no-referrer-when-downgrade"><title>接口幂等实战：Idempotency-Key + PostgreSQL 唯一约束，防重复下单与重复扣款 | Magi</title><meta name="author" content="Magi"><meta name="copyright" content="Magi"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta http-equiv="Cache-Control" content="public, max-age=3600"><meta name="description" content="请求超时后到底该不该重试？重试怕重复下单，不重试怕丢单。本文给一套可直接照做的接口幂等方案：客户端为每个操作意图生成一次 Idempotency-Key 并在重试时复用，服务端用 PostgreSQL 唯一约束抢占键、保存请求指纹与最终响应，同键同参重放原结果、同键异参回 422、处理中回 409，最后附并发测试与上线检查清单。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="接口幂等实战：Idempotency-Key + PostgreSQL 唯一约束，防重复下单与重复扣款">
+<meta property="og:url" content="https://blog.magisd.com/posts/api-idempotency-key-postgres/">
+<meta property="og:site_name" content="Magi">
+<meta property="og:description" content="请求超时后到底该不该重试？重试怕重复下单，不重试怕丢单。本文给一套可直接照做的接口幂等方案：客户端为每个操作意图生成一次 Idempotency-Key 并在重试时复用，服务端用 PostgreSQL 唯一约束抢占键、保存请求指纹与最终响应，同键同参重放原结果、同键异参回 422、处理中回 409，最后附并发测试与上线检查清单。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.magisd.com/img/api-idempotency-key-postgres-cover.jpg">
+<meta property="article:published_time" content="2026-12-20T17:53:00.000Z">
+<meta property="article:modified_time" content="2026-12-20T17:53:00.000Z">
+<meta property="article:author" content="Magi">
+<meta property="article:tag" content="API">
+<meta property="article:tag" content="nodejs">
+<meta property="article:tag" content="postgresql">
+<meta property="article:tag" content="幂等">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://blog.magisd.com/img/og-image.jpg"><script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","mainEntityOfPage":{"@type":"WebPage","@id":"https://blog.magisd.com/posts/api-idempotency-key-postgres/"},"headline":"接口幂等实战：Idempotency-Key + PostgreSQL 唯一约束，防重复下单与重复扣款","description":"请求超时后到底该不该重试？重试怕重复下单，不重试怕丢单。本文给一套可直接照做的接口幂等方案：客户端为每个操作意图生成一次 Idempotency-Key 并在重试时复用，服务端用 PostgreSQL 唯一约束抢占键、保存请求指纹与最终响应，同键同参重放原结果、同键异参回 422、处理中回 409，最后附并发测试与上线检查清单。","image":["https://blog.magisd.com/img/api-idempotency-key-postgres-cover.jpg"],"datePublished":"2026-12-20T17:53:00.000Z","dateModified":"2026-12-20T17:53:00.000Z","author":{"@type":"Person","name":"Magi","url":"https://blog.magisd.com"},"publisher":{"@type":"Organization","name":"Magi","logo":{"@type":"ImageObject","url":"https://blog.magisd.com/img/logo.svg"}}}</script><link rel="shortcut icon" href="/img/magi_blog.ico"><link rel="canonical" href="https://blog.magisd.com/posts/api-idempotency-key-postgres/"><link rel="preconnect" href="//cdn.jsdelivr.net"><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""><link rel="preload" href="/css/index.css" as="style"><link rel="preload" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css" as="style"><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/bilibili-bg.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+          
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 6 || hour >= 18
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-MNPFHBR22R"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-MNPFHBR22R')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-MNPFHBR22R', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script defer="" src="https://umami.lpblog.dpdns.org/script.js" data-website-id="01375c94-ea07-46c1-a8e4-a9872d5f0d74"></script><script>window.GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":true,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: {"defaultEncoding":2,"translateDelay":0,"msgToTraditionalChinese":"繁","msgToSimplifiedChinese":"简"},
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyload: true,
+  isAnchor: true,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true,
+  bilibiBg: {"enable":true,"phoneText":[{"time":0,"text":"凌晨啦!"},{"time":6,"text":"早上好!"},{"time":8,"text":"上午好!"},{"time":11,"text":"你吃了吗"},{"time":13,"text":"下午好鸭!"},{"time":16,"text":"傍晚咯!"},{"time":19,"text":"晚安!"}]},
+  headerSlideshow: {"enable":false,"slides":[{"image":"/img/slideshow/slide1.jpg","link":"https://lpblog.dpdns.org/","title":null},{"image":"/img/slideshow/slide2.jpg","link":"https://lpblog.dpdns.org/","title":null}],"interval":5000,"transition":1000}
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '接口幂等实战：Idempotency-Key + PostgreSQL 唯一约束，防重复下单与重复扣款',
+  isPost: true,
+  isHome: false,
+  isHighlightShrink: true,
+  isToc: true,
+  isShuoshuo: false
+}</script><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin=""><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500;1,600;1,700&amp;display=swap" rel="stylesheet"><meta name="google-site-verification" content="27pbAQuPln2n6iS8Ap_FPOU48EoOPahrhZ9RHOQZ_Fw"><meta name="msvalidate.01" content="102F38B964881E547BC988A20AFA39D7"><meta name="baidu-site-verification" content="codeva-5tHyQGLFx8"><script src="/js/console-welcome.js" data-cfasync="false"></script><meta http-equiv="Cache-Control" content="public, max-age=180, s-maxage=300"><script src="/js/fontawesome-fix.js" data-cfasync="false"></script><link rel="stylesheet" href="/css/bg_color.css"><link rel="stylesheet" href="/css/navigation_bar.css"><link rel="stylesheet" href="/css/loading_img.css?v=20261107"><link rel="stylesheet" href="/css/body-wrap-scrollbar-fix.css"><link rel="stylesheet" href="/css/wavy.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/remove-shadows.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/clock-custom.css?v=20250914" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/button-hover-color.css?v=20261107f" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/rightside-position-fix.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/footer.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/font-optimization.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/mobile-pullrefresh-fix.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/grayscale-toggle.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/code-block-spacing.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/page-card-controller.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/sweetalert-custom.css" media="print" onload="this.media='all'"><style>/* 文章页面首张图片隐藏 */
+.post-content #article-container > p:first-child > img:first-child,
+.post-content #article-container > img:first-child,
+.post-content #article-container > figure:first-child img,
+.post-content #article-container > div:first-child > img:first-child {
+  display: none !important;
+}
+
+/* 确保首页缩略图正常显示 */
+.recent-post-item .post_cover img,
+.card-widget .item-headline img,
+.flink .flink-item-icon img {
+  display: block !important;
+}
+
+/* 文章页标题背景光晕效果 */
+#page-header.post-bg {
+  position: relative;
+  transition: background 0.5s ease;
+  overflow: hidden;
+}
+
+/* 柔和光效果 - 直接在父元素背景上 */
+#page-header.post-bg.has-glow-effect {
+  background-image: radial-gradient(circle 500px at 80% 85%, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.17) 10%, rgba(255, 255, 255, 0.15) 20%, rgba(255, 255, 255, 0.12) 30%, rgba(255, 255, 255, 0.10) 40%, rgba(255, 255, 255, 0.08) 50%, rgba(255, 255, 255, 0.06) 60%, rgba(255, 255, 255, 0.04) 70%, rgba(255, 255, 255, 0.03) 80%, rgba(255, 255, 255, 0.01) 90%, transparent 100%);
+}
+
+
+
+/* 移除动画，使光晕静态显示 */
+
+#page-header.post-bg #post-info {
+  position: relative;
+  z-index: 10;
+}
+
+/* 确保波浪动画在正确位置 */
+#page-header.post-bg .main-hero-waves-area {
+  position: absolute !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  z-index: 5 !important;
+  pointer-events: none !important;
+}
+
+/* 确保导航栏在最上层 */
+#page-header #nav {
+  position: relative;
+  z-index: 100;
+}
+
+/* 响应式设计 */
+@media (max-width: 768px) {
+  #page-header.post-bg.has-glow-effect::after {
+    width: 300px;
+    height: 300px;
+    bottom: -100px;
+    right: -100px;
+  }
+}
+
+@media (max-width: 480px) {
+  #page-header.post-bg.has-glow-effect::after {
+    width: 250px;
+    height: 250px;
+    bottom: -80px;
+    right: -80px;
+  }
+}</style><!-- hexo injector head_end start --><link rel="stylesheet" href="/css/categorybar.css"><link rel="stylesheet" href="/css/clock-custom.css?v=20250914"><!-- hexo injector head_end end --><meta name="generator" content="Hexo 8.1.2">
+    <script>
+      window.APLAYER_BREATHING_LIGHT = true;
+    </script>
+  </head><body><div id="loading-box" onclick="document.getElementById(&quot;loading-box&quot;).classList.add(&quot;loaded&quot;)"><div class="loading-bg"><div class="loading-img" style="background-color: #ffffff !important;"></div><div class="loading-progress-bar"><div class="loading-progress-fill"></div></div></div></div><script>const preloader = {
+  progressFill: null,
+  progressInterval: null,
+  currentProgress: 0,
+  
+  updateProgress: (progress) => {
+    if (!preloader.progressFill) {
+      preloader.progressFill = document.querySelector('.loading-progress-fill');
+    }
+    if (preloader.progressFill) {
+      preloader.currentProgress = Math.min(progress, 100);
+      preloader.progressFill.style.width = preloader.currentProgress + '%';
+    }
+  },
+  
+  startProgress: () => {
+    // 清除之前的interval
+    if (preloader.progressInterval) {
+      clearInterval(preloader.progressInterval);
+      preloader.progressInterval = null;
+    }
+    
+    preloader.progressFill = document.querySelector('.loading-progress-fill');
+    preloader.currentProgress = 0;
+    
+    // 强制从0开始
+    if (preloader.progressFill) {
+      preloader.progressFill.style.transition = 'none';
+      preloader.progressFill.style.width = '0%';
+      // 强制重绘
+      preloader.progressFill.offsetHeight;
+      preloader.progressFill.style.transition = '';
+    }
+    
+    // 模拟加载进度
+    let progress = 0;
+    preloader.progressInterval = setInterval(() => {
+      if (progress < 90) {
+        progress += Math.random() * 10;
+        preloader.updateProgress(progress);
+      }
+    }, 200);
+  },
+  
+  endLoading: () => {
+    if (preloader.progressInterval) {
+      clearInterval(preloader.progressInterval);
+      preloader.progressInterval = null;
+    }
+    preloader.updateProgress(100);
+    
+    setTimeout(() => {
+      document.body.style.overflow = '';
+      document.getElementById('loading-box').classList.add("loaded");
+    }, 150);
+  },
+  
+  initLoading: () => {
+    document.body.style.overflow = '';
+    const loadingBox = document.getElementById('loading-box');
+    loadingBox.classList.remove("loaded");
+    loadingBox.style.display = 'block';
+    preloader.startProgress();
+  }
+}
+
+// 页面首次加载 - 等待DOM准备好
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => {
+    preloader.startProgress();
+  });
+} else {
+  preloader.startProgress();
+}
+
+window.addEventListener('load', () => { preloader.endLoading() })
+
+if (true) {
+  document.addEventListener('pjax:send', () => { preloader.initLoading() })
+  document.addEventListener('pjax:complete', () => { 
+    setTimeout(() => { preloader.endLoading() }, 50)
+  })
+}</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="sidebar-avatar-wrapper"><div class="avatar-img text-center"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/logo.svg" onerror="onerror=null;src='/img/placeholder-minimal.svg'" alt="avatar"></div></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">17</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">5</div></a></div><div class="menus_items visible"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fa fa-bookmark"></i><span> 博文</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/categories/"><i class="fa-fw fa fa-archive"></i><span> 分类</span></a></li><li><a class="site-page child" href="/tags/"><i class="fa-fw fa fa-tags"></i><span> 标签</span></a></li><li><a class="site-page child" href="/archives/"><i class="fa-fw fa fa-folder-open"></i><span> 归档</span></a></li></ul></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-link"></i><span> 友链</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" target="_blank" rel="noopener" href="https://foreverblog.cn/go.html"><i class="fa-fw fa fa-circle"></i><span> 虫洞</span></a></li><li><a class="site-page child" target="_blank" rel="noopener" href="https://tool.magisd.com"><i class="fa-fw fas fa-tools"></i><span> 工具站</span></a></li><li><a class="site-page child" target="_blank" rel="noopener" href="https://card.magisd.com"><i class="fa-fw fas fa-gamepad"></i><span> 游戏站</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于我</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/api-idempotency-key-postgres-cover.jpg);" data-cover-img="/img/api-idempotency-key-postgres-cover.jpg" data-theme-color=""><div id="page-header-decoration"></div><nav id="nav"><span id="blog-info"><a href="/" title="回到主页"><img class="site-icon" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/magi.ico"><span class="site-name">Magi</span></a></span><div id="menus"></div><div class="menus_items visible"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fa fa-bookmark"></i><span> 博文</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/categories/"><i class="fa-fw fa fa-archive"></i><span> 分类</span></a></li><li><a class="site-page child" href="/tags/"><i class="fa-fw fa fa-tags"></i><span> 标签</span></a></li><li><a class="site-page child" href="/archives/"><i class="fa-fw fa fa-folder-open"></i><span> 归档</span></a></li></ul></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-link"></i><span> 友链</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" target="_blank" rel="noopener" href="https://foreverblog.cn/go.html"><i class="fa-fw fa fa-circle"></i><span> 虫洞</span></a></li><li><a class="site-page child" target="_blank" rel="noopener" href="https://tool.magisd.com"><i class="fa-fw fas fa-tools"></i><span> 工具站</span></a></li><li><a class="site-page child" target="_blank" rel="noopener" href="https://card.magisd.com"><i class="fa-fw fas fa-gamepad"></i><span> 游戏站</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于我</span></a></div></div><center id="name-container"><a id="page-name" href="javascript:btf.scrollToDest(0, 500)">PAGE_NAME</a></center><div id="menus"><div id="search-button"><span class="site-page social-icon search" data-tooltip="搜索"><i class="fas fa-search fa-fw"></i></span></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></nav><div id="post-info"><h1 class="post-title">接口幂等实战：Idempotency-Key + PostgreSQL 唯一约束，防重复下单与重复扣款</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-20T17:53:00.000Z" title="发表于 2026-12-21 01:53:00">2026-12-21</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-20T17:53:00.000Z" title="更新于 2026-12-21 01:53:00">2026-12-21</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%90%8E%E7%AB%AF/">后端</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3.8k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>12分钟</span></span><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_container_page_pv"><span id="busuanzi_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></span></div></div></div><section class="main-hero-waves-area waves-area"><svg class="waves-svg" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 24 150 28" preserveAspectRatio="none" shape-rendering="geometricPrecision"><defs><path id="gentle-wave" d="M -160 44 c 30 0 58 -18 88 -18 s 58 18 88 18 s 58 -18 88 -18 s 58 18 88 18 v 44 h -352 Z"></path></defs><g class="parallax"><use href="#gentle-wave" x="48" y="0"></use><use href="#gentle-wave" x="48" y="3"></use><use href="#gentle-wave" x="48" y="5"></use><use href="#gentle-wave" x="48" y="7"></use></g></svg></section><script data-pjax="true" data-cfasync="false">(function() {
+  function initArticleThemeColor() {
+    const header = document.getElementById('page-header');
+    if (!header || !header.classList.contains('post-bg')) return;
+    
+    header.classList.add('has-glow-effect');
+    const customColor = header.getAttribute('data-theme-color');
+    const articlePath = window.location.pathname;
+    const coverUrl = header.getAttribute('data-cover-img');
+    const defaultColor = '61, 157, 242';
+    const cacheKey = 'butterfly_article_colors';
+    
+    function hexToRgb(hex) {
+      let c = hex.replace('#', '');
+      if (c.length === 3) c = c.split('').map(x => x + x).join('');
+      const num = parseInt(c, 16);
+      return (num >> 16) + ', ' + ((num >> 8) & 255) + ', ' + (num & 255);
+    }
+
+    function applyBackgroundColor(color) {
+      const rgbVal = color.startsWith('#') ? hexToRgb(color) : color;
+      if (header.classList.contains('has-glow-effect')) {
+        header.style.background = 'radial-gradient(circle 500px at 80% 85%, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.17) 10%, rgba(255, 255, 255, 0.15) 20%, rgba(255, 255, 255, 0.12) 30%, rgba(255, 255, 255, 0.10) 40%, rgba(255, 255, 255, 0.08) 50%, rgba(255, 255, 255, 0.06) 60%, rgba(255, 255, 255, 0.04) 70%, rgba(255, 255, 255, 0.03) 80%, rgba(255, 255, 255, 0.01) 90%, transparent 100%), rgb(' + rgbVal + ')';
+      } else {
+        header.style.background = 'rgb(' + rgbVal + ')';
+      }
+    }
+    
+    function generateCacheKey(path, cover) {
+      const pathKey = path.replace(/\/$/, '');
+      let hash = 0;
+      const str = cover || '';
+      for (let i = 0; i < str.length; i++) {
+        const char = str.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash;
+      }
+      return pathKey + '#' + Math.abs(hash).toString(36);
+    }
+
+    // 0. 极速通道：若服务端已直出专属主题色，静默同步缓存后直接退出（0ms 零延迟）
+    if (customColor) {
+      applyBackgroundColor(customColor);
+      try {
+        const cached = localStorage.getItem(cacheKey);
+        const cache = cached ? JSON.parse(cached) : {};
+        const articleCacheKey = generateCacheKey(articlePath, coverUrl);
+        if (!cache[articleCacheKey] || cache[articleCacheKey].color !== customColor) {
+          cache[articleCacheKey] = {
+            color: customColor,
+            timestamp: Date.now(),
+            articlePath: articlePath,
+            coverUrl: coverUrl
+          };
+          localStorage.setItem(cacheKey, JSON.stringify(cache));
+        }
+      } catch (e) {}
+      return;
+    }
+    
+    // 1. 尝试从缓存读取有效颜色（坏死默认色自动剔除并重新提取）
+    let appliedFromCache = false;
+    try {
+      const cached = localStorage.getItem(cacheKey);
+      if (cached && coverUrl) {
+        const cache = JSON.parse(cached);
+        const articleCacheKey = generateCacheKey(articlePath, coverUrl);
+        const cachedColor = cache[articleCacheKey];
+        
+        if (cachedColor && cachedColor.color) {
+          // 过滤历史误写坏死默认色
+          if (cachedColor.color === defaultColor || cachedColor.color === '61,157,242') {
+            delete cache[articleCacheKey];
+            localStorage.setItem(cacheKey, JSON.stringify(cache));
+          } else {
+            applyBackgroundColor(cachedColor.color);
+            appliedFromCache = true;
+            header.setAttribute('data-color-cached', 'true');
+          }
+        }
+      }
+    } catch (error) {
+      // 静默处理缓存读取错误
+    }
+    
+    // 如果没有有效缓存，先使用默认颜色兜底占位
+    if (!appliedFromCache) {
+      applyBackgroundColor(defaultColor);
+    }
+    
+    // 2. 异步毫秒级颜色提取与缓存更新（零等待立即开始）
+    if (coverUrl && !appliedFromCache) {
+      const startExtraction = function() {
+        extractAndCacheColor(coverUrl, articlePath, function(extractedColor) {
+          if (extractedColor && extractedColor !== defaultColor && extractedColor !== '61,157,242') {
+            // 保存到缓存
+            try {
+              const cached = localStorage.getItem(cacheKey);
+              const cache = cached ? JSON.parse(cached) : {};
+              const articleCacheKey = generateCacheKey(articlePath, coverUrl);
+              
+              cache[articleCacheKey] = {
+                color: extractedColor,
+                timestamp: Date.now(),
+                articlePath: articlePath,
+                coverUrl: coverUrl
+              };
+              
+              localStorage.setItem(cacheKey, JSON.stringify(cache));
+            } catch (error) {}
+            
+            // 闪电平滑过渡（150ms 迅速切换，消灭拖沓感）
+            header.style.transition = 'background 0.15s ease-out';
+            applyBackgroundColor(extractedColor);
+            setTimeout(function() {
+              header.style.transition = '';
+            }, 150);
+          }
+        });
+      };
+      
+      // 立即执行微任务，避免 requestIdleCallback 额外调度延迟
+      if (window.requestAnimationFrame) {
+        requestAnimationFrame(startExtraction);
+      } else {
+        setTimeout(startExtraction, 0);
+      }
+    }
+    
+    // 高性能中心加权颜色提取函数（32x32 极速采样，耗时 < 0.5ms）
+    function extractAndCacheColor(imgSrc, articlePath, callback) {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      
+      // 3秒超时兜底
+      const timeoutId = setTimeout(function() {
+        callback(null);
+      }, 3000);
+      
+      img.onload = function() {
+        clearTimeout(timeoutId);
+        try {
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          
+          // 采样优化为 32x32（仅 256 个有效点，性能提升 4 倍）
+          const size = 32;
+          canvas.width = size;
+          canvas.height = size;
+          
+          ctx.drawImage(img, 0, 0, size, size);
+          const imageData = ctx.getImageData(0, 0, size, size);
+          const data = imageData.data;
+          
+          const colorCounts = {};
+          const step = 2;
+          const center = (size - 1) / 2;
+          const maxDist = Math.sqrt(center * center * 2);
+          
+          for (let y = 0; y < size; y += step) {
+            for (let x = 0; x < size; x += step) {
+              const idx = (y * size + x) * 4;
+              const r = data[idx];
+              const g = data[idx + 1];
+              const b = data[idx + 2];
+              const alpha = data[idx + 3];
+              
+              if (alpha < 200) continue;
+              
+              const max = Math.max(r, g, b);
+              const min = Math.min(r, g, b);
+              const saturation = max === 0 ? 0 : (max - min) / max;
+              const brightness = (r + g + b) / 3;
+              
+              // 排除过暗、过亮与低饱和背景色，聚焦画面中心与核心图案
+              if (saturation > 0.18 && brightness > 45 && brightness < 235) {
+                const dist = Math.sqrt((x - center) * (x - center) + (y - center) * (y - center));
+                const centerWeight = 1.0 + 0.8 * (1.0 - dist / maxDist);
+                const weight = Math.floor(Math.pow(saturation, 1.8) * brightness * centerWeight * 10);
+                
+                // 步长为16的精细分桶
+                const groupedR = Math.floor(r / 16) * 16;
+                const groupedG = Math.floor(g / 16) * 16;
+                const groupedB = Math.floor(b / 16) * 16;
+                
+                const key = groupedR + ', ' + groupedG + ', ' + groupedB;
+                colorCounts[key] = (colorCounts[key] || 0) + weight;
+              }
+            }
+          }
+          
+          let maxWeight = 0;
+          let dominantColor = null;
+          
+          for (const color in colorCounts) {
+            if (colorCounts[color] > maxWeight) {
+              maxWeight = colorCounts[color];
+              dominantColor = color;
+            }
+          }
+          
+          callback(dominantColor);
+        } catch (error) {
+          callback(null);
+        }
+      };
+      
+      img.onerror = function() {
+        clearTimeout(timeoutId);
+        callback(null);
+      };
+      
+      // 跨域处理：外链支持代理，本地相对路径直接加载
+      const targetSrc = imgSrc.includes('r2.lpblog.dpdns.org') ? imgSrc.replace('r2.lpblog.dpdns.org', 'cors.lpblog.dpdns.org') : imgSrc;
+      img.src = targetSrc;
+    }
+  }
+
+  // 首次加载立即执行
+  initArticleThemeColor();
+  
+  // 兼容 PJAX 页面切换
+  document.addEventListener('pjax:complete', initArticleThemeColor);
+  
+  // 静默调试工具 (使用 articleColorDebug.help() 查看帮助)
+  window.articleColorDebug = {
+    getCacheStats: function() {
+      try {
+        const cached = localStorage.getItem('butterfly_article_colors');
+        const cache = cached ? JSON.parse(cached) : {};
+        const total = Object.keys(cache).length;
+        return {
+          total: total,
+          articles: Object.values(cache).map(function(item) {
+            return {
+              path: item.articlePath,
+              color: item.color,
+              coverUrl: item.coverUrl,
+              cached: new Date(item.timestamp).toLocaleString()
+            };
+          })
+        };
+      } catch (error) {
+        return { error: error.message };
+      }
+    },
+    clearCache: function() {
+      localStorage.removeItem('butterfly_article_colors');
+      return '缓存已清除';
+    },
+    setColor: function(color) {
+      const header = document.getElementById('page-header');
+      if (header) {
+        header.style.background = 'rgb(' + color + ')';
+      }
+      return '颜色已设置: ' + color;
+    },
+    forceExtract: function() {
+      const header = document.getElementById('page-header');
+      if (!header) return '未找到页面头部';
+      const coverUrl = header.getAttribute('data-cover-img');
+      const articlePath = window.location.pathname;
+      if (coverUrl) {
+        // 清除当前文章的缓存
+        try {
+          const cacheKey = 'butterfly_article_colors';
+          const cached = localStorage.getItem(cacheKey);
+          if (cached) {
+            const cache = JSON.parse(cached);
+            for (const k in cache) {
+              if (cache[k].articlePath === articlePath) delete cache[k];
+            }
+            localStorage.setItem(cacheKey, JSON.stringify(cache));
+          }
+        } catch (e) {}
+        initArticleThemeColor();
+        return '开始强制重新提取...';
+      }
+      return '当前页面无封面图';
+    },
+    exportCache: function() {
+      try {
+        const cached = localStorage.getItem('butterfly_article_colors');
+        return cached ? JSON.parse(cached) : {};
+      } catch (error) {
+        return { error: error.message };
+      }
+    },
+    help: function() {
+      return '文章颜色调试工具:\\n' +
+        'getCacheStats() - 查看缓存统计\\n' +
+        'clearCache() - 清除所有缓存\\n' +
+        'setColor(color) - 设置颜色 (如: setColor("255,0,0"))\\n' +
+        'forceExtract() - 强制重新提取当前文章颜色\\n' +
+        'exportCache() - 导出缓存数据';
+    }
+  };
+})();</script></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><div class="ai-summary-container"><div class="ai-summary-header"><i class="fas fa-robot"></i><span class="ai-summary-title">文章摘要</span></div><div class="ai-summary-content"><p id="ai-summary-text" data-text="本文给出一套基于 Idempotency-Key 与 PostgreSQL 唯一约束的接口幂等落地流程：先讲清超时后客户端处于“不知道成功没有”的状态、前端禁用按钮挡不住网络重试；再约定客户端按操作意图生成一次 UUID、重试复用同一键；然后建幂等记录表，以账号、接口、键为复合主键保存请求指纹、状态与响应，用 INSERT ... ON CONFLICT DO NOTHING 原子抢占，并把业务写入与幂等记录完成放在同一事务里；同键同参重放原状态码与响应体、同键异参回 422、并发处理中回 409 并带 Retry-After；接着讨论调用外部支付等副作用时不能长事务、要把幂等键继续传给下游并留恢复点，以及键的过期清理、作用域隔离与安全注意事项，最后附并发与重试测试清单。"></p></div></div><script>(function() {
+  const summaryText = document.getElementById('ai-summary-text');
+  if (!summaryText) return;
+  
+  const fullText = summaryText.getAttribute('data-text');
+  if (!fullText) return;
+  
+  let currentIndex = 0;
+  const typingSpeed = 20; // 打字速度（毫秒）
+  
+  function typeWriter() {
+    if (currentIndex < fullText.length) {
+      summaryText.textContent = fullText.substring(0, currentIndex + 1);
+      currentIndex++;
+      setTimeout(typeWriter, typingSpeed);
+    } else {
+      // 打字完成后添加完成类
+      summaryText.classList.add('typing-complete');
+    }
+  }
+  
+  // 添加打字中的类
+  summaryText.classList.add('typing');
+  
+  // 延迟开始打字效果
+  setTimeout(typeWriter, 300);
+})();</script><div id="post-outdate-notice" data="{&quot;limitDay&quot;:365,&quot;messagePrev&quot;:&quot;本文最后更新于&quot;,&quot;messageNext&quot;:&quot;天前，文中所涉及的信息或技术可能已经过时，请注意甄别。&quot;,&quot;postUpdate&quot;:&quot;2026-12-21 01:53:00&quot;}" hidden=""></div><p>用户点下「提交订单」，页面转了十秒，最后弹出「网络超时，请重试」。这时候最麻烦的不是报错，而是<strong>没人知道刚才那一单到底成没成</strong>：请求可能根本没到服务器，也可能订单已经建好、只是响应在回来的路上丢了。用户再点一次，可能多出一单；不点，又可能根本没下单。</p>
+<p>前端把按钮禁用、加防抖，只能挡住手快连点，挡不住网关重试、App 自动重试、用户杀掉进程重进后再提交。真正的解法在接口层：<strong>让服务端能认出「这就是刚才那个请求」</strong>。这就是幂等（Idempotency）——同一个操作执行多次，效果与执行一次相同。</p>
+<p>本文给一套可以直接照做的方案：客户端带 <code>Idempotency-Key</code> 请求头，服务端用 PostgreSQL 唯一约束抢占键并保存结果。代码以 Node.js + <code>pg</code> 为例，思路对任何后端框架都成立。Stripe 的 API 就是这套做法的公开样本：客户端生成幂等键，服务端保存首次请求的状态码与响应体，同键重试直接返回保存的结果，键至少保留 24 小时。</p>
+<h2 id="第一步：先分清哪些接口需要幂等"><a href="#第一步：先分清哪些接口需要幂等" class="headerlink" title="第一步：先分清哪些接口需要幂等"></a>第一步：先分清哪些接口需要幂等</h2><p>HTTP 方法本身有幂等语义：<code>GET</code>、<code>HEAD</code>、<code>OPTIONS</code>、<code>PUT</code>、<code>DELETE</code> 按定义是幂等的，<code>POST</code>、<code>PATCH</code> 不是。所以需要专门做幂等的，是那些<strong>每次调用都会产生新副作用的 POST 接口</strong>：</p>
+<ul>
+<li>创建订单、发起支付、退款、转账；</li>
+<li>发送短信、邮件（重复发就是重复花钱）；</li>
+<li>领取优惠券、兑换积分、提交报名。</li>
+</ul>
+<p>反过来，纯查询接口不用加；<code>PUT</code> 整体替换资源、<code>DELETE</code> 删除资源，重复调用的状态效果相同（注意响应码可能不同，比如第二次删除回 404，这不算破坏幂等）。</p>
+<p>还有一个更简单的替代方案先说在前面：如果业务本身有天然唯一号，比如客户端订单号、支付单号，直接给业务表加唯一约束（<code>UNIQUE (account_id, client_order_no)</code>），重复提交时查回已有记录返回，往往比单独建幂等表更简单。幂等表适合没有天然业务号、或者需要原样重放首次响应的场景。下面按幂等表展开。</p>
+<h2 id="第二步：客户端的约定——一个意图一个键"><a href="#第二步：客户端的约定——一个意图一个键" class="headerlink" title="第二步：客户端的约定——一个意图一个键"></a>第二步：客户端的约定——一个意图一个键</h2><p>规则只有三条，但每条都不能错：</p>
+<ol>
+<li><strong>键按「操作意图」生成，不按「请求次数」生成。</strong> 用户确认下单的那一刻生成一个 UUID，之后无论自动重试几次、用户手动点几次重试，用的都是同一个键。用户改了购物车、重新确认下单，那是新意图，生成新键。</li>
+<li><strong>键要足够随机、不可猜。</strong> 用 UUID v4 即可；不要用邮箱、手机号、时间戳拼凑——既容易撞，也会泄露信息。给键长设个上限（比如 255 字符，Stripe 用的就是这个量级），超长直接拒绝。</li>
+<li><strong>重试要有退避。</strong> 网络错误或收到 409（处理中）时，隔几秒再用同键重试，不要立刻连发。</li>
+</ol>
+<p>前端示意（键的生成位置是关键——在重试循环<strong>外面</strong>）：</p>
+<figure class="highlight typescript"><table><tbody><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 用户确认下单时生成一次，存进状态；重试复用同一个</span></span><br><span class="line"><span class="keyword">const</span> idempotencyKey = crypto.<span class="title function_">randomUUID</span>();</span><br><span class="line"></span><br><span class="line"><span class="keyword">async</span> <span class="keyword">function</span> <span class="title function_">submitOrder</span>(<span class="params"><span class="attr">payload</span>: <span class="title class_">OrderPayload</span></span>) {</span><br><span class="line">  <span class="keyword">for</span> (<span class="keyword">let</span> attempt = <span class="number">0</span>; attempt &lt; <span class="number">3</span>; attempt++) {</span><br><span class="line">    <span class="keyword">try</span> {</span><br><span class="line">      <span class="keyword">const</span> res = <span class="keyword">await</span> <span class="title function_">fetch</span>(<span class="string">'/api/orders'</span>, {</span><br><span class="line">        <span class="attr">method</span>: <span class="string">'POST'</span>,</span><br><span class="line">        <span class="attr">headers</span>: {</span><br><span class="line">          <span class="string">'Content-Type'</span>: <span class="string">'application/json'</span>,</span><br><span class="line">          <span class="string">'Idempotency-Key'</span>: idempotencyKey, <span class="comment">// 每次重试都是同一个键</span></span><br><span class="line">        },</span><br><span class="line">        <span class="attr">body</span>: <span class="title class_">JSON</span>.<span class="title function_">stringify</span>(payload),</span><br><span class="line">      });</span><br><span class="line">      <span class="keyword">if</span> (res.<span class="property">status</span> === <span class="number">409</span>) {</span><br><span class="line">        <span class="comment">// 服务端还在处理第一次请求，等一会儿用同键再问</span></span><br><span class="line">        <span class="keyword">await</span> <span class="title function_">sleep</span>(<span class="number">2000</span>);</span><br><span class="line">        <span class="keyword">continue</span>;</span><br><span class="line">      }</span><br><span class="line">      <span class="keyword">return</span> <span class="keyword">await</span> res.<span class="title function_">json</span>();</span><br><span class="line">    } <span class="keyword">catch</span> {</span><br><span class="line">      <span class="comment">// 网络错误：不知道成没成，用同键重试是安全的</span></span><br><span class="line">      <span class="keyword">await</span> <span class="title function_">sleep</span>(<span class="number">1000</span> * (attempt + <span class="number">1</span>));</span><br><span class="line">    }</span><br><span class="line">  }</span><br><span class="line">  <span class="keyword">throw</span> <span class="keyword">new</span> <span class="title class_">Error</span>(<span class="string">'提交失败，请稍后在订单列表确认'</span>);</span><br><span class="line">}</span><br></pre></td></tr></tbody></table></figure>
+
+<p>最常见的 bug 是把 <code>crypto.randomUUID()</code> 写进重试循环里——每次重试都是新键，服务端每次都当新请求，幂等形同虚设。</p>
+<h2 id="第三步：服务端建表——唯一约束就是锁"><a href="#第三步：服务端建表——唯一约束就是锁" class="headerlink" title="第三步：服务端建表——唯一约束就是锁"></a>第三步：服务端建表——唯一约束就是锁</h2><p>幂等记录表存四样东西：键的作用域、请求指纹、处理状态、最终响应。</p>
+<figure class="highlight sql"><table><tbody><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> idempotency_keys (</span><br><span class="line">  account_id      <span class="type">bigint</span>      <span class="keyword">NOT NULL</span>,</span><br><span class="line">  route           text        <span class="keyword">NOT NULL</span>,  <span class="comment">-- 如 'POST /api/orders'</span></span><br><span class="line">  idempotency_key text        <span class="keyword">NOT NULL</span>,</span><br><span class="line">  request_hash    text        <span class="keyword">NOT NULL</span>,  <span class="comment">-- 请求体指纹，见下文</span></span><br><span class="line">  status          text        <span class="keyword">NOT NULL</span> <span class="keyword">DEFAULT</span> <span class="string">'processing'</span>, <span class="comment">-- processing / completed</span></span><br><span class="line">  response_status <span class="type">int</span>,</span><br><span class="line">  response_body   jsonb,</span><br><span class="line">  created_at      timestamptz <span class="keyword">NOT NULL</span> <span class="keyword">DEFAULT</span> now(),</span><br><span class="line">  expires_at      timestamptz <span class="keyword">NOT NULL</span> <span class="keyword">DEFAULT</span> now() <span class="operator">+</span> <span class="type">interval</span> <span class="string">'24 hours'</span>,</span><br><span class="line">  <span class="keyword">PRIMARY KEY</span> (account_id, route, idempotency_key)</span><br><span class="line">);</span><br><span class="line"></span><br><span class="line"><span class="keyword">CREATE</span> INDEX idx_idempotency_keys_expires <span class="keyword">ON</span> idempotency_keys (expires_at);</span><br></pre></td></tr></tbody></table></figure>
+
+<p>几个设计点：</p>
+<ul>
+<li>**复合主键 <code>(account_id, route, idempotency_key)</code>**：键只在「同一账号 + 同一接口」范围内有效。两个用户碰巧用了同一个 UUID 互不干扰；更重要的是，别人猜到你的键也拿不到你的响应——幂等键不是凭证，查询永远带上账号作用域。</li>
+<li>**<code>request_hash</code>**：对请求体做 SHA-256 指纹。同一个键如果配了不同的请求参数（第一次金额 100、重试时变成 200），说明客户端误用了键，必须拒绝而不是重放旧结果。注意 JSON 字段顺序会影响哈希，要么对原始请求体字节算哈希，要么先做稳定序列化（键排序后再 stringify）。</li>
+<li><strong><code>response_body</code> 存完整响应体</strong>：只存状态码的话，重试的客户端拿到 201 却拿不到订单 ID，等于没重放。</li>
+<li>**<code>expires_at</code>**：键不能无限保留。保留时长要覆盖客户端的重试窗口，24 小时是常见起点（Stripe API v1 至少保留 24 小时，之后同键按新请求处理）；如果你的业务允许隔天重试，就留 72 小时，并在接口文档里写明。</li>
+</ul>
+<h2 id="第四步：抢占与重放——核心流程"><a href="#第四步：抢占与重放——核心流程" class="headerlink" title="第四步：抢占与重放——核心流程"></a>第四步：抢占与重放——核心流程</h2><p>核心只有一句话：<strong>用 <code>INSERT ... ON CONFLICT DO NOTHING</code> 原子抢占键</strong>。插入成功，说明你是这个键的第一个请求，继续执行业务；插入 0 行，说明键已被占，去看已有记录的状态。不要先 <code>SELECT</code> 再 <code>INSERT</code>——两个并发请求会同时查到「不存在」，然后双双执行，这正是要防的竞态。</p>
+<p>如果业务写入也在同一个 PostgreSQL 里（下单、扣库存、写流水大多如此），最好的做法是<strong>抢占、业务写入、标记完成放在同一个事务里</strong>：要么全成、要么全回滚，不存在「订单建了但幂等记录没留下」的中间状态。并发的同键请求会在唯一索引上等待第一个事务结束：第一个提交了，第二个插入冲突、转去重放结果；第一个回滚了，第二个插入成功、接手执行。两种结果都正确。</p>
+<figure class="highlight typescript"><table><tbody><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> { createHash } <span class="keyword">from</span> <span class="string">'node:crypto'</span>;</span><br><span class="line"><span class="keyword">import</span> <span class="keyword">type</span> { <span class="title class_">PoolClient</span> } <span class="keyword">from</span> <span class="string">'pg'</span>;</span><br><span class="line"></span><br><span class="line"><span class="keyword">async</span> <span class="keyword">function</span> <span class="title function_">createOrderIdempotent</span>(<span class="params"></span></span><br><span class="line"><span class="params">  <span class="attr">client</span>: <span class="title class_">PoolClient</span>,</span></span><br><span class="line"><span class="params">  <span class="attr">accountId</span>: <span class="built_in">number</span>,</span></span><br><span class="line"><span class="params">  <span class="attr">key</span>: <span class="built_in">string</span>,</span></span><br><span class="line"><span class="params">  <span class="attr">rawBody</span>: <span class="built_in">string</span>,          <span class="comment">// 原始请求体，用于算指纹</span></span></span><br><span class="line"><span class="params">  <span class="attr">payload</span>: <span class="title class_">OrderPayload</span>,</span></span><br><span class="line"><span class="params"></span>) {</span><br><span class="line">  <span class="keyword">const</span> requestHash = <span class="title function_">createHash</span>(<span class="string">'sha256'</span>).<span class="title function_">update</span>(rawBody).<span class="title function_">digest</span>(<span class="string">'hex'</span>);</span><br><span class="line">  <span class="keyword">const</span> route = <span class="string">'POST /api/orders'</span>;</span><br><span class="line"></span><br><span class="line">  <span class="keyword">await</span> client.<span class="title function_">query</span>(<span class="string">'BEGIN'</span>);</span><br><span class="line">  <span class="keyword">try</span> {</span><br><span class="line">    <span class="comment">// 1. 原子抢占：插入成功 = 我是第一个；0 行 = 键已被占</span></span><br><span class="line">    <span class="keyword">const</span> claim = <span class="keyword">await</span> client.<span class="title function_">query</span>(</span><br><span class="line">      <span class="string">`INSERT INTO idempotency_keys (account_id, route, idempotency_key, request_hash)</span></span><br><span class="line"><span class="string">       VALUES ($1, $2, $3, $4)</span></span><br><span class="line"><span class="string">       ON CONFLICT (account_id, route, idempotency_key) DO NOTHING</span></span><br><span class="line"><span class="string">       RETURNING idempotency_key`</span>,</span><br><span class="line">      [accountId, route, key, requestHash],</span><br><span class="line">    );</span><br><span class="line"></span><br><span class="line">    <span class="keyword">if</span> (claim.<span class="property">rowCount</span> === <span class="number">0</span>) {</span><br><span class="line">      <span class="comment">// 2. 键已被占：查已有记录（能查到说明对方事务已提交）</span></span><br><span class="line">      <span class="keyword">const</span> { rows } = <span class="keyword">await</span> client.<span class="title function_">query</span>(</span><br><span class="line">        <span class="string">`SELECT request_hash, status, response_status, response_body</span></span><br><span class="line"><span class="string">         FROM idempotency_keys</span></span><br><span class="line"><span class="string">         WHERE account_id = $1 AND route = $2 AND idempotency_key = $3`</span>,</span><br><span class="line">        [accountId, route, key],</span><br><span class="line">      );</span><br><span class="line">      <span class="keyword">await</span> client.<span class="title function_">query</span>(<span class="string">'ROLLBACK'</span>); <span class="comment">// 本事务没写任何东西</span></span><br><span class="line">      <span class="keyword">const</span> existing = rows[<span class="number">0</span>];</span><br><span class="line"></span><br><span class="line">      <span class="comment">// 2a. 同键异参：客户端误用键，拒绝，绝不重放别人的/旧的结果</span></span><br><span class="line">      <span class="keyword">if</span> (existing.<span class="property">request_hash</span> !== requestHash) {</span><br><span class="line">        <span class="keyword">return</span> { <span class="attr">status</span>: <span class="number">422</span>, <span class="attr">body</span>: { <span class="attr">error</span>: <span class="string">'Idempotency-Key 已用于不同的请求'</span> } };</span><br><span class="line">      }</span><br><span class="line">      <span class="comment">// 2b. 已完成：原样重放首次的状态码与响应体</span></span><br><span class="line">      <span class="keyword">if</span> (existing.<span class="property">status</span> === <span class="string">'completed'</span>) {</span><br><span class="line">        <span class="keyword">return</span> {</span><br><span class="line">          <span class="attr">status</span>: existing.<span class="property">response_status</span>,</span><br><span class="line">          <span class="attr">body</span>: existing.<span class="property">response_body</span>,</span><br><span class="line">          <span class="attr">replayed</span>: <span class="literal">true</span>, <span class="comment">// 响应头加 Idempotent-Replayed: true，方便排查</span></span><br><span class="line">        };</span><br><span class="line">      }</span><br><span class="line">      <span class="comment">// 2c. 还在处理中（见下一节的外部调用场景）：让客户端稍后同键重试</span></span><br><span class="line">      <span class="keyword">return</span> { <span class="attr">status</span>: <span class="number">409</span>, <span class="attr">body</span>: { <span class="attr">error</span>: <span class="string">'请求处理中，请稍后重试'</span> }, <span class="attr">retryAfter</span>: <span class="number">2</span> };</span><br><span class="line">    }</span><br><span class="line"></span><br><span class="line">    <span class="comment">// 3. 我是第一个：执行业务写入（与抢占同一事务）</span></span><br><span class="line">    <span class="keyword">const</span> order = <span class="keyword">await</span> <span class="title function_">insertOrder</span>(client, accountId, payload);</span><br><span class="line">    <span class="keyword">const</span> body = { <span class="attr">orderId</span>: order.<span class="property">id</span>, <span class="attr">status</span>: order.<span class="property">status</span> };</span><br><span class="line"></span><br><span class="line">    <span class="comment">// 4. 标记完成并保存响应，与业务写入一起提交</span></span><br><span class="line">    <span class="keyword">await</span> client.<span class="title function_">query</span>(</span><br><span class="line">      <span class="string">`UPDATE idempotency_keys</span></span><br><span class="line"><span class="string">       SET status = 'completed', response_status = 201, response_body = $4</span></span><br><span class="line"><span class="string">       WHERE account_id = $1 AND route = $2 AND idempotency_key = $3`</span>,</span><br><span class="line">      [accountId, route, key, <span class="title class_">JSON</span>.<span class="title function_">stringify</span>(body)],</span><br><span class="line">    );</span><br><span class="line">    <span class="keyword">await</span> client.<span class="title function_">query</span>(<span class="string">'COMMIT'</span>);</span><br><span class="line">    <span class="keyword">return</span> { <span class="attr">status</span>: <span class="number">201</span>, body };</span><br><span class="line">  } <span class="keyword">catch</span> (err) {</span><br><span class="line">    <span class="keyword">await</span> client.<span class="title function_">query</span>(<span class="string">'ROLLBACK'</span>);</span><br><span class="line">    <span class="keyword">throw</span> err; <span class="comment">// 事务回滚 = 没有副作用，客户端同键重试安全</span></span><br><span class="line">  }</span><br><span class="line">}</span><br></pre></td></tr></tbody></table></figure>
+
+<p>状态码约定汇总，写进接口文档让客户端照着处理：</p>
+<table>
+<thead>
+<tr>
+<th>情况</th>
+<th>状态码</th>
+<th>客户端动作</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>首次执行成功</td>
+<td>201（业务状态码）</td>
+<td>正常处理</td>
+</tr>
+<tr>
+<td>同键同参、已完成</td>
+<td>重放首次状态码与响应体</td>
+<td>当作首次成功处理</td>
+</tr>
+<tr>
+<td>同键、处理中</td>
+<td>409 + <code>Retry-After</code></td>
+<td>等待后同键重试</td>
+</tr>
+<tr>
+<td>同键异参</td>
+<td>422</td>
+<td>程序 bug，换新键重新发起新意图</td>
+</tr>
+<tr>
+<td>缺少幂等键（要求必填的接口）</td>
+<td>400</td>
+<td>补上键再发</td>
+</tr>
+</tbody></table>
+<p>还有一个策略要提前定：<strong>哪些结果要保存重放</strong>。参数校验失败（400）发生在执行之前，不保存——客户端改对参数后还能用同键重发。事务回滚的 5xx 没有产生副作用，也不保存，同键重试会重新执行。真正执行完的业务结果（包括「库存不足」这类确定的业务拒绝）则保存重放，否则重试可能因为库存变化得到不同答案，客户端无所适从。原则就一句：<strong>以「副作用是否已经发生」决定存不存</strong>。</p>
+<h2 id="第五步：涉及外部调用时，别把事务拉长"><a href="#第五步：涉及外部调用时，别把事务拉长" class="headerlink" title="第五步：涉及外部调用时，别把事务拉长"></a>第五步：涉及外部调用时，别把事务拉长</h2><p>上面的单事务方案有个前提：副作用都在自己数据库里。一旦中间夹着外部调用——调支付渠道扣款、调短信平台发送——就不能把数据库事务开着等外部响应：连接被长时间占住，外部超时时你也不知道对方到底执行了没有。</p>
+<p>这种场景把幂等记录当成一个小工作流，分三段走：</p>
+<ol>
+<li><strong>短事务抢占</strong>：插入 <code>processing</code> 记录并立即提交（这时并发同键请求会查到 <code>processing</code>，回 409）。</li>
+<li><strong>执行外部调用</strong>：把同一个幂等键（或由它派生的业务单号）继续传给下游——支付渠道普遍支持幂等键或商户订单号去重。哪怕你的进程在调用后崩溃，恢复后用同键向下游重试或查询，也不会重复扣款。</li>
+<li><strong>短事务收尾</strong>：把结果写回幂等记录，标记 <code>completed</code>。</li>
+</ol>
+<p>代价是多了「卡在 processing」的可能：进程在第 2 步崩了，记录永远停在处理中。处理原则是<strong>不能盲目删掉记录让客户端重来</strong>——外部副作用可能已经发生。正确做法是留恢复点：在记录上加一列 <code>recovery_point</code>（如 <code>started → payment_authorized → completed</code>），超时未完成的记录由定时任务或下一次同键请求接手时，先拿业务单号去下游<strong>查询真实状态</strong>，确认没执行才重做，执行了就补记结果。给 <code>processing</code> 设一个租约时间（比如超过 5 分钟视为可接手）只是触发检查的时机，不是直接重做的许可。</p>
+<h2 id="第六步：过期清理与日常运维"><a href="#第六步：过期清理与日常运维" class="headerlink" title="第六步：过期清理与日常运维"></a>第六步：过期清理与日常运维</h2><ul>
+<li><strong>定时清理</strong>：每天跑一次 <code>DELETE FROM idempotency_keys WHERE expires_at &lt; now()</code>。量大时分批删，避免长事务。过期后同键再来按新请求处理——这是预期行为，文档里写明保留时长即可。</li>
+<li><strong>监控</strong>：统计重放次数（<code>Idempotent-Replayed</code> 的量）和 409/422 的量。重放突然暴涨说明客户端或网关在大量重试；422 出现说明有客户端在误用键，都值得告警看一眼。</li>
+<li><strong>日志</strong>：日志里带上幂等键（它不是敏感信息），排查「到底下没下单」时按账号 + 键一查就知道首次结果是什么。</li>
+</ul>
+<h2 id="常见坑清单"><a href="#常见坑清单" class="headerlink" title="常见坑清单"></a>常见坑清单</h2><ol>
+<li><strong>键在重试循环里生成。</strong> 每次重试都是新请求，幂等失效。键按意图生成、重试复用。</li>
+<li><strong>先查后插。</strong> <code>SELECT</code> 不存在再 <code>INSERT</code> 有竞态窗口。抢占必须靠唯一约束 + <code>ON CONFLICT</code> 一步完成。</li>
+<li><strong>只存状态码不存响应体。</strong> 重试拿不到订单 ID，客户端还是不知道结果。</li>
+<li><strong>不校验请求指纹。</strong> 同键异参直接重放旧结果，金额对不上也照单全收。指纹不一致回 422。</li>
+<li><strong>键不带作用域。</strong> 全局按 key 查询，猜中别人的键就能拿到别人的响应。查询永远带账号 + 接口。</li>
+<li><strong>外部调用包在长事务里。</strong> 连接被占、超时状态不明。分段走，幂等键传给下游，留恢复点。</li>
+<li><strong><code>processing</code> 卡住就删记录重来。</strong> 副作用可能已发生。先查下游真实状态再决定。</li>
+<li><strong>键永不过期。</strong> 表只涨不跌。设 <code>expires_at</code> 并定时清理，保留时长写进文档。</li>
+</ol>
+<h2 id="上线检查清单"><a href="#上线检查清单" class="headerlink" title="上线检查清单"></a>上线检查清单</h2><ul>
+<li><input disabled="" type="checkbox"> 需要幂等的 POST 接口已圈定（下单、支付、退款、发短信等），要求必填键的接口缺键回 400</li>
+<li><input disabled="" type="checkbox"> 客户端按操作意图生成 UUID、重试复用同键，键生成不在重试循环内</li>
+<li><input disabled="" type="checkbox"> 幂等表复合主键含账号与接口作用域，保存请求指纹、状态与完整响应体</li>
+<li><input disabled="" type="checkbox"> 抢占走 <code>INSERT ... ON CONFLICT DO NOTHING</code>，无先查后插</li>
+<li><input disabled="" type="checkbox"> 同库业务：抢占、业务写入、标记完成同一事务；同键同参重放、同键异参 422、处理中 409 + <code>Retry-After</code></li>
+<li><input disabled="" type="checkbox"> 外部调用场景：分段处理、幂等键传给下游、有恢复点与超时接手逻辑，不盲目删 <code>processing</code> 记录</li>
+<li><input disabled="" type="checkbox"> 结果保存策略已定：校验失败与回滚的 5xx 不存，执行完的业务结果保存重放</li>
+<li><input disabled="" type="checkbox"> 键保留时长已定并写进接口文档，过期清理任务在跑</li>
+<li><input disabled="" type="checkbox"> 并发测试通过：同键并发 20 次只产生一单、每次响应订单 ID 一致；同键异参回 422；超时后同键重试拿到原结果；不同账号同键互不干扰</li>
+<li><input disabled="" type="checkbox"> 重放量、409、422 有监控告警，日志带幂等键</li>
+</ul>
+<h2 id="小结"><a href="#小结" class="headerlink" title="小结"></a>小结</h2><p>幂等的本质是把「超时后不知道成没成」变成「用同一个键再问一次就知道」：客户端为每个意图生成一次键、重试复用；服务端靠唯一约束原子抢占，保存指纹与最终响应，同键同参重放原结果、同键异参拒绝、处理中让客户端稍后再问。副作用在自己库里就用单事务保证原子；涉及外部支付就分段走、把键传给下游、卡住时先查真实状态。做到这几步，重复点击、网络重试、网关重发都只会产生一次效果——重试从危险动作变成安全动作。</p>
+<script data-cfasync="false">// 立即隐藏文章内容首张图片
+(function() {
+  const article = document.getElementById('article-container');
+  if (!article) return;
+  
+  // 查找可能的首张图片位置
+  const selectors = [
+    'p:first-child > img:first-child',
+    'img:first-child', 
+    'figure:first-child img',
+    'div:first-child > img:first-child'
+  ];
+  
+  for (const selector of selectors) {
+    const firstImg = article.querySelector(selector);
+    if (firstImg) {
+      firstImg.style.display = 'none';
+      break; // 只隐藏第一张找到的图片
+    }
+  }
+})();</script></article><div class="post-copyright"><div class="post-copyright__title"><span class="post-copyright-info"><h>接口幂等实战：Idempotency-Key + PostgreSQL 唯一约束，防重复下单与重复扣款</h></span></div><div class="post-copyright__type"><span class="post-copyright-info"><a href="https://blog.magisd.com/posts/api-idempotency-key-postgres/">https://blog.magisd.com/posts/api-idempotency-key-postgres/</a></span></div><div class="post-copyright-m"><div class="post-copyright-m-info"><div class="post-copyright-a"><h>作者</h><div class="post-copyright-cc-info"><h>Magi</h></div></div><div class="post-copyright-c"><h>发布于</h><div class="post-copyright-cc-info"><h>2026-12-21</h></div></div><div class="post-copyright-u"><h>更新于</h><div class="post-copyright-cc-info"><h>2026-12-21</h></div></div><div class="post-copyright-c"><h>许可协议</h><div class="post-copyright-cc-info"><a class="icon" rel="noopener" target="_blank" title="Creative Commons" href="https://creativecommons.org/"><i class="fab fa-creative-commons"></i></a><a rel="noopener" target="_blank" title="CC BY-NC-SA 4.0" href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a></div></div></div></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/API/">API</a><a class="post-meta__tags" href="/tags/%E5%B9%82%E7%AD%89/">幂等</a><a class="post-meta__tags" href="/tags/postgresql/">postgresql</a><a class="post-meta__tags" href="/tags/nodejs/">nodejs</a></div><div class="post-share"><div class="social-share" data-image="/img/api-idempotency-key-postgres-cover.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer=""></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related  prev-post" href="/posts/api-rate-limit-nginx-redis/" title="API 限流实战：Nginx 粗筛 + Redis 滑动窗口，两层挡住刷接口"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">API 限流实战：Nginx 粗筛 + Redis 滑动窗口，两层挡住刷接口</div></div><div class="info-2"><div class="info-item-1">一个接口上线之后，迟早会遇到三类流量：正常用户、写错了重试逻辑的客户端（每秒重试几十次还不退避）、以及故意刷接口的人。第三类不用多，一个脚本循环请求你的登录接口或短信接口，就能把数据库连接池打满，或者把短信费用刷爆。 限流（Rate Limiting）就是给每个调用方设一个额度：单位时间内最多允许多少次请求，超出的直接拒绝，不进业务逻辑。它保护的不是某一次请求，而是整个服务的可用性和你的钱包。 本文给一套可以直接照做的两层方案：入口层用 Nginx 粗筛，挡住按 IP 的洪水流量，请求根本到不了应用；应用层用 Redis 滑动窗口精细限流，按用户、按接口分别设额度。代码以 Node.js + ioredis 为例，思路对任何后端框架都成立。 第一步：先选对算法，别一上来就写代码限流算法就四种，选错了后面全是补丁：    算法 怎么算 优点 缺点 适合    固定窗口 每分钟一个计数器，到点清零 实现最简单，一个计数器 窗口边界可打出双倍突发 粗粒度配额（如每日调用量）   滑动窗口 统计最近 N...</div></div></div></a><a class="pagination-related  next-post" href="/posts/postgres-expand-contract-migration/" title="数据库迁移别一把梭：Expand-Contract 分步改表，新旧代码共存不宕机"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">数据库迁移别一把梭：Expand-Contract 分步改表，新旧代码共存不宕机</div></div><div class="info-2"><div class="info-item-1">把 users.fullname 改名成 display_name，在本地就是一行 SQL： 1ALTER TABLE users RENAME COLUMN fullname TO display_name;  但推到线上，麻烦立刻来了。滚动部署期间，新旧两个版本的应用实例会同时连着同一个数据库：新代码读 display_name，还没下线的旧实例读 fullname。迁移一执行，旧实例的查询立刻报「列不存在」；如果先发代码后跑迁移，则轮到新实例报错。无论谁先谁后，总有一段时间对不上。 这类事故的解法不是挑个凌晨硬扛，而是换一种改表方式：Expand-Contract（扩展—收缩），也叫并行变更。核心思想只有一句：每一步变更都必须让旧代码和新代码同时能跑。先把新结构加在旧结构旁边，等代码和数据都迁过去了，最后才删旧的。下面以 PostgreSQL 为例，把一次列改名完整走一遍，再补上三个最容易翻车的细节。 先想清两个问题：兼容与锁动手前先问自己两个问题，迁移出事基本都出在这两处。 第一，这个变更兼容正在运行的旧代码吗？ 重命名列、删列、改列类型、给已有列加 NOT...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/api-rate-limit-nginx-redis/" title="API 限流实战：Nginx 粗筛 + Redis 滑动窗口，两层挡住刷接口"><img class="cover" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/api-rate-limit-nginx-redis-cover.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-18</div><div class="info-item-2">API 限流实战：Nginx 粗筛 + Redis 滑动窗口，两层挡住刷接口</div></div><div class="info-2"><div class="info-item-1">一个接口上线之后，迟早会遇到三类流量：正常用户、写错了重试逻辑的客户端（每秒重试几十次还不退避）、以及故意刷接口的人。第三类不用多，一个脚本循环请求你的登录接口或短信接口，就能把数据库连接池打满，或者把短信费用刷爆。 限流（Rate Limiting）就是给每个调用方设一个额度：单位时间内最多允许多少次请求，超出的直接拒绝，不进业务逻辑。它保护的不是某一次请求，而是整个服务的可用性和你的钱包。 本文给一套可以直接照做的两层方案：入口层用 Nginx 粗筛，挡住按 IP 的洪水流量，请求根本到不了应用；应用层用 Redis 滑动窗口精细限流，按用户、按接口分别设额度。代码以 Node.js + ioredis 为例，思路对任何后端框架都成立。 第一步：先选对算法，别一上来就写代码限流算法就四种，选错了后面全是补丁：    算法 怎么算 优点 缺点 适合    固定窗口 每分钟一个计数器，到点清零 实现最简单，一个计数器 窗口边界可打出双倍突发 粗粒度配额（如每日调用量）   滑动窗口 统计最近 N...</div></div></div></a><a class="pagination-related" href="/posts/docker-compose-nextjs-postgres-redis/" title="Docker Compose 实战：一个文件编排 Next.js + PostgreSQL + Redis"><img class="cover" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/docker-compose-nextjs-postgres-redis-cover.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-20</div><div class="info-item-2">Docker Compose 实战：一个文件编排 Next.js + PostgreSQL + Redis</div></div><div class="info-2"><div class="info-item-1">上一篇讲了怎么把 Next.js 应用瘦身成一个 200MB 左右的生产镜像。但一个真实的 Web 应用很少只有一个容器：应用本身要连数据库，数据库前面往往还要一个缓存。三个容器各自 docker run 也能跑起来，但启动顺序、网络互通、数据持久化、环境变量很快就会变成一堆容易写错的长命令。 Docker Compose 就是为这件事存在的：一份 YAML 描述整个应用栈，一条命令启动全部服务。下面用 Next.js + PostgreSQL + Redis 这套最常见的组合，写一份能直接用的编排。 先分清两个容易混的概念开始写文件之前，先把两个最常见的坑说清楚，后面的写法都建立在这上面。 第一，命令是 docker compose（空格），不是 docker-compose（连字符）。带连字符的是 Python 写的 Compose v1，已于 2023 年 7 月停止维护；现在的 Compose v2 是 Docker CLI 的内置插件，写法是空格。如果你的机器上 docker compose version 能输出版本号，用的就是新版。 第二，Compose...</div></div></div></a><a class="pagination-related" href="/posts/postgres-backup-restore-pitr/" title="PostgreSQL 备份与恢复实战：从 pg_dump 到任意时间点恢复（PITR）"><img class="cover" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/postgres-backup-restore-pitr-cover.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-11</div><div class="info-item-2">PostgreSQL 备份与恢复实战：从 pg_dump 到任意时间点恢复（PITR）</div></div><div class="info-2"><div class="info-item-1">数据库出问题的方式有很多种：误删一张表、一条 UPDATE 忘写 WHERE、磁盘坏了、服务器被删库跑路。上一篇文章讲的是让数据库跑得快，这一篇讲的是数据库出事之后怎么活过来。 备份这件事有个残酷的真相：没恢复过的备份，等于没有备份。很多人定时跑着 pg_dump、磁盘上躺着一堆 .dump 文件，真到要用的时候才发现：文件损坏了、角色没备份、恢复命令记错了、恢复出来是三个月前的数据。 本文给一套可以直接照做的落地流程：先定指标 → 逻辑备份 → WAL 归档 + PITR → 定时自动化 → 恢复演练。环境以自托管 PostgreSQL 为准，Docker 部署同样适用；截至 2026 年 12 月，PostgreSQL 18 是当前大版本，最新小版本为 18.7，文中命令在 15 及以上版本均可使用（个别注明的地方除外）。 第一步：先定两个指标，RPO 和 RTO动手写备份脚本之前，先回答两个问题，答案决定你要用什么方案、花多少成本： RPO（Recovery Point Objective，恢复点目标）：能接受丢多少数据。 每天凌晨备份一次，RPO 就是最多 24...</div></div></div></a><a class="pagination-related" href="/posts/postgres-expand-contract-migration/" title="数据库迁移别一把梭：Expand-Contract 分步改表，新旧代码共存不宕机"><img class="cover" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/postgres-expand-contract-migration-cover.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-25</div><div class="info-item-2">数据库迁移别一把梭：Expand-Contract 分步改表，新旧代码共存不宕机</div></div><div class="info-2"><div class="info-item-1">把 users.fullname 改名成 display_name，在本地就是一行 SQL： 1ALTER TABLE users RENAME COLUMN fullname TO display_name;  但推到线上，麻烦立刻来了。滚动部署期间，新旧两个版本的应用实例会同时连着同一个数据库：新代码读 display_name，还没下线的旧实例读 fullname。迁移一执行，旧实例的查询立刻报「列不存在」；如果先发代码后跑迁移，则轮到新实例报错。无论谁先谁后，总有一段时间对不上。 这类事故的解法不是挑个凌晨硬扛，而是换一种改表方式：Expand-Contract（扩展—收缩），也叫并行变更。核心思想只有一句：每一步变更都必须让旧代码和新代码同时能跑。先把新结构加在旧结构旁边，等代码和数据都迁过去了，最后才删旧的。下面以 PostgreSQL 为例，把一次列改名完整走一遍，再补上三个最容易翻车的细节。 先想清两个问题：兼容与锁动手前先问自己两个问题，迁移出事基本都出在这两处。 第一，这个变更兼容正在运行的旧代码吗？ 重命名列、删列、改列类型、给已有列加 NOT...</div></div></div></a><a class="pagination-related" href="/posts/postgres-slow-query-optimization/" title="PostgreSQL 慢查询优化实战：先定位真凶，再读执行计划，最后动索引"><img class="cover" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/postgres-slow-query-optimization-cover.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-04</div><div class="info-item-2">PostgreSQL 慢查询优化实战：先定位真凶，再读执行计划，最后动索引</div></div><div class="info-2"><div class="info-item-1">数据库变慢的时候，最常见的第一反应是加机器、加内存、加连接池。但多数中小项目的慢查询，根源是一两条 SQL 在全表扫描，或者索引建了却没生效。机器只能把全表扫描跑得快一点，修不好写法本身的问题。 本文给一套可以直接照做的排查流程：定位 → 读执行计划 → 动索引 → 避坑 → 日常维护。环境以自托管 PostgreSQL 为准，SQL 写法适用于 14 及以上版本；文中提到的 PostgreSQL 19（2026 年 11 月 19 日发布）新特性会单独标注。 第一步：定位真凶，别凭感觉猜优化之前先回答一个问题：到底是哪条 SQL 最慢？凭感觉猜，十有八九会猜错——真正耗时的往往不是单次最慢的那条，而是调用量最大的那条。 PostgreSQL 自带 pg_stat_statements 扩展，专门干这件事：按归一化后的 SQL 文本聚合统计每条语句的调用次数与总耗时。 开启它在 postgresql.conf 里加三行： 123shared_preload_libraries =...</div></div></div></a><a class="pagination-related" href="/posts/nodejs-structured-logging-trace-id/" title="线上报错查不到是哪一次请求？Node.js 结构化日志 + trace_id 贯穿实战"><img class="cover" src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/nodejs-structured-logging-trace-id-cover.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-28</div><div class="info-item-2">线上报错查不到是哪一次请求？Node.js 结构化日志 + trace_id 贯穿实战</div></div><div class="info-2"><div class="info-item-1">线上出了个报错，你打开日志，看到的是这样的东西： 123456user login okquery took 320msError: payment failedquery took 18msuser login okError: payment failed  哪条 payment failed 对应哪个用户？它前面那条慢查询是不是同一次请求？请求总共花了多久？全靠猜。并发一高，几十次请求的日志交错在一起，字符串拼接的日志就只剩下「大概出过事」这一个信息量。 问题不在日志太少，而在日志没有结构、没有关联。解法是两件套：  结构化日志：一行一条 JSON，字段固定，机器能筛、人能查； trace_id 贯穿：一次请求从入口到出口、经过的每个函数打的每条日志，都带同一个 ID，按 ID 一筛，整条链路就拼出来了。  本文以 Node.js（示例用 Next.js 的 Route Handler，换成 Express/Fastify 原理相同）为例，用 pino + Node 内置的 AsyncLocalStorage 把这两件事落地。关键是第二件：trace_id...</div></div></div></a></div></div><hr class="custom-hr"><div id="post-comment"><div class="comment-head"><div class="comment-headline"><i class="fas fa-comments fa-fw"></i><span> 评论</span></div></div><div class="comment-wrap"><div><div id="twikoo-wrap"></div></div></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="greeting-message" id="greeting-message"></div><div class="avatar-container"><div class="avatar-img"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/logo.svg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="avatar"></div><div class="avatar-description">个人博客，分享日常、博客部署等相关技术经验~</div><div class="sr-only">Magi 的前端、全栈、生活与部署运维分享。</div></div><div class="author-info"><div class="author-info-name">Magi</div><div class="author-info-description">Magi 的前端、全栈、生活与部署运维分享。</div></div><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/drlpg" target="_blank" title="Github"><i class="fab fa-github"></i></a><a class="social-icon" href="mailto:danranlpg@163.com" target="_blank" title="Email"><i class="fas fa-envelope"></i></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/drlpg"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E4%B8%80%E6%AD%A5%EF%BC%9A%E5%85%88%E5%88%86%E6%B8%85%E5%93%AA%E4%BA%9B%E6%8E%A5%E5%8F%A3%E9%9C%80%E8%A6%81%E5%B9%82%E7%AD%89"><span class="toc-number">1.</span> <span class="toc-text">第一步：先分清哪些接口需要幂等</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E4%BA%8C%E6%AD%A5%EF%BC%9A%E5%AE%A2%E6%88%B7%E7%AB%AF%E7%9A%84%E7%BA%A6%E5%AE%9A%E2%80%94%E2%80%94%E4%B8%80%E4%B8%AA%E6%84%8F%E5%9B%BE%E4%B8%80%E4%B8%AA%E9%94%AE"><span class="toc-number">2.</span> <span class="toc-text">第二步：客户端的约定——一个意图一个键</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E4%B8%89%E6%AD%A5%EF%BC%9A%E6%9C%8D%E5%8A%A1%E7%AB%AF%E5%BB%BA%E8%A1%A8%E2%80%94%E2%80%94%E5%94%AF%E4%B8%80%E7%BA%A6%E6%9D%9F%E5%B0%B1%E6%98%AF%E9%94%81"><span class="toc-number">3.</span> <span class="toc-text">第三步：服务端建表——唯一约束就是锁</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E5%9B%9B%E6%AD%A5%EF%BC%9A%E6%8A%A2%E5%8D%A0%E4%B8%8E%E9%87%8D%E6%94%BE%E2%80%94%E2%80%94%E6%A0%B8%E5%BF%83%E6%B5%81%E7%A8%8B"><span class="toc-number">4.</span> <span class="toc-text">第四步：抢占与重放——核心流程</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E4%BA%94%E6%AD%A5%EF%BC%9A%E6%B6%89%E5%8F%8A%E5%A4%96%E9%83%A8%E8%B0%83%E7%94%A8%E6%97%B6%EF%BC%8C%E5%88%AB%E6%8A%8A%E4%BA%8B%E5%8A%A1%E6%8B%89%E9%95%BF"><span class="toc-number">5.</span> <span class="toc-text">第五步：涉及外部调用时，别把事务拉长</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E5%85%AD%E6%AD%A5%EF%BC%9A%E8%BF%87%E6%9C%9F%E6%B8%85%E7%90%86%E4%B8%8E%E6%97%A5%E5%B8%B8%E8%BF%90%E7%BB%B4"><span class="toc-number">6.</span> <span class="toc-text">第六步：过期清理与日常运维</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%B8%B8%E8%A7%81%E5%9D%91%E6%B8%85%E5%8D%95"><span class="toc-number">7.</span> <span class="toc-text">常见坑清单</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%8A%E7%BA%BF%E6%A3%80%E6%9F%A5%E6%B8%85%E5%8D%95"><span class="toc-number">8.</span> <span class="toc-text">上线检查清单</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%B0%8F%E7%BB%93"><span class="toc-number">9.</span> <span class="toc-text">小结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/posts/docker-unhealthy-healthcheck-small-server/" title="容器标了 unhealthy，网站却好好的：小内存服务器上健康检查的三层误报"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/docker-unhealthy-healthcheck-small-server-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="容器标了 unhealthy，网站却好好的：小内存服务器上健康检查的三层误报"></a><div class="content"><a class="title" href="/posts/docker-unhealthy-healthcheck-small-server/" title="容器标了 unhealthy，网站却好好的：小内存服务器上健康检查的三层误报">容器标了 unhealthy，网站却好好的：小内存服务器上健康检查的三层误报</a><time datetime="2026-12-31T17:53:00.000Z" title="发表于 2027-01-01 01:53:00">2027-01-01</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/nodejs-structured-logging-trace-id/" title="线上报错查不到是哪一次请求？Node.js 结构化日志 + trace_id 贯穿实战"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/nodejs-structured-logging-trace-id-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="线上报错查不到是哪一次请求？Node.js 结构化日志 + trace_id 贯穿实战"></a><div class="content"><a class="title" href="/posts/nodejs-structured-logging-trace-id/" title="线上报错查不到是哪一次请求？Node.js 结构化日志 + trace_id 贯穿实战">线上报错查不到是哪一次请求？Node.js 结构化日志 + trace_id 贯穿实战</a><time datetime="2026-12-27T17:53:00.000Z" title="发表于 2026-12-28 01:53:00">2026-12-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/postgres-expand-contract-migration/" title="数据库迁移别一把梭：Expand-Contract 分步改表，新旧代码共存不宕机"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/postgres-expand-contract-migration-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="数据库迁移别一把梭：Expand-Contract 分步改表，新旧代码共存不宕机"></a><div class="content"><a class="title" href="/posts/postgres-expand-contract-migration/" title="数据库迁移别一把梭：Expand-Contract 分步改表，新旧代码共存不宕机">数据库迁移别一把梭：Expand-Contract 分步改表，新旧代码共存不宕机</a><time datetime="2026-12-24T17:53:00.000Z" title="发表于 2026-12-25 01:53:00">2026-12-25</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/api-idempotency-key-postgres/" title="接口幂等实战：Idempotency-Key + PostgreSQL 唯一约束，防重复下单与重复扣款"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/api-idempotency-key-postgres-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="接口幂等实战：Idempotency-Key + PostgreSQL 唯一约束，防重复下单与重复扣款"></a><div class="content"><a class="title" href="/posts/api-idempotency-key-postgres/" title="接口幂等实战：Idempotency-Key + PostgreSQL 唯一约束，防重复下单与重复扣款">接口幂等实战：Idempotency-Key + PostgreSQL 唯一约束，防重复下单与重复扣款</a><time datetime="2026-12-20T17:53:00.000Z" title="发表于 2026-12-21 01:53:00">2026-12-21</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/api-rate-limit-nginx-redis/" title="API 限流实战：Nginx 粗筛 + Redis 滑动窗口，两层挡住刷接口"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/api-rate-limit-nginx-redis-cover.jpg" onerror="this.onerror=null;this.src='/img/placeholder-minimal.svg'" alt="API 限流实战：Nginx 粗筛 + Redis 滑动窗口，两层挡住刷接口"></a><div class="content"><a class="title" href="/posts/api-rate-limit-nginx-redis/" title="API 限流实战：Nginx 粗筛 + Redis 滑动窗口，两层挡住刷接口">API 限流实战：Nginx 粗筛 + Redis 滑动窗口，两层挡住刷接口</a><time datetime="2026-12-17T17:53:00.000Z" title="发表于 2026-12-18 01:53:00">2026-12-18</time></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-container"><div class="footer-left"><div class="copyright"><span><b>©2024 - 2027</b></span><span><b>&nbsp;&nbsp;By Magi</b></span></div><div id="workboard"></div></div><div class="footer-filing"></div><div class="footer-right"><p id="ghbdages"><a class="github-badge" target="_blank" href="https://hexo.io/" title="博客框架为Hexo_v8.1.2"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/badges/hexo.svg" alt=""></a><a class="github-badge" target="_blank" href="https://butterfly.js.org/" title="主题版本Butterfly_v5.2.2"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/badges/butterfly.svg" alt=""></a><a class="github-badge" target="_blank" href="https://vercel.com/" title="本站采用多线部署，主线路托管于Vercel"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/badges/vercel.svg" alt=""></a><a class="github-badge" target="_blank" href="https://github.com/" title="本网站源码由Github提供存储仓库"><img src= "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-lazy-src="/img/badges/github.svg" alt=""></a></p></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><!-- 分享按钮已被移除--><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="translateLink" type="button" title="简繁转换">繁</button><button id="grayscale-toggle" type="button" title="灰度和明度模式切换">灰</button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button><button id="header-bg-toggle" type="button" title="切换首页背景"><i class="fas fa-image"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_comment" href="#post-comment" title="前往评论"><i class="fas fa-comments"></i></a><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button><button id="go-down" type="button" title="直达底部" onclick="btf.scrollToDest(document.body.scrollHeight, 500)"><i class="fas fa-arrow-down"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><script src="/js/tw_cn.js"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const isShuoshuo = GLOBAL_CONFIG_SITE.isShuoshuo
+  const option = null
+
+  const getCount = () => {
+    const countELement = document.getElementById('twikoo-count')
+    if(!countELement) return
+    twikoo.getCommentsCount({
+      envId: 'https://twikoo.lpblog.dpdns.org',
+      region: '',
+      urls: [window.location.pathname],
+      includeReply: false
+    }).then(res => {
+      countELement.textContent = res[0].count
+    }).catch(err => {
+      console.error(err)
+    })
+  }
+
+  const init = (el = document, path = location.pathname) => {
+    twikoo.init({
+      el: el.querySelector('#twikoo-wrap'),
+      envId: 'https://twikoo.lpblog.dpdns.org',
+      region: '',
+      onCommentLoaded: () => {
+        btf.loadLightbox(document.querySelectorAll('#twikoo .tk-content img:not(.tk-owo-emotion)'))
+      },
+      ...option,
+      path: isShuoshuo ? path : (option && option.path) || path
+    })
+
+    
+
+    isShuoshuo && (window.shuoshuoComment.destroyTwikoo = () => {
+      if (el.children.length) {
+        el.innerHTML = ''
+        el.classList.add('no-comment')
+      }
+    })
+  }
+
+  const loadTwikoo = (el, path) => {
+    if (typeof twikoo === 'object') setTimeout(() => init(el, path), 0)
+    else btf.getScript('https://cdn.jsdelivr.net/npm/twikoo/dist/twikoo.all.min.js').then(() => init(el, path))
+  }
+
+  if (isShuoshuo) {
+    'Twikoo' === 'Twikoo'
+      ? window.shuoshuoComment = { loadComment: loadTwikoo }
+      : window.loadOtherComment = loadTwikoo
+    return
+  }
+
+  if ('Twikoo' === 'Twikoo' || !false) {
+    if (false) btf.loadComment(document.getElementById('twikoo-wrap'), loadTwikoo)
+    else loadTwikoo()
+  } else {
+    window.loadOtherComment = loadTwikoo
+  }
+})()</script></div><link rel="stylesheet" href="/css/APlayer.css"><link rel="stylesheet" href="/css/APlayer_diy.css"><link rel="stylesheet" href="/css/APlayer_color.css"><link rel="stylesheet" href="/css/music-player-fix.css"><link rel="stylesheet" href="/css/music-context-menu.css"><link rel="stylesheet" href="/css/fix-icons.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/hide-site-title.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/footer-height.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/header-slideshow.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/custom-context-menu.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/hot-comment-popup.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/post-header-center.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/css/ai-summary.css" media="print" onload="this.media='all'"><script src="/js/console-filter.js" data-cfasync="false"></script><script src="/js/cdn-fallback.js" data-cfasync="false"></script><script src="/js/weather-icons.js?v=20250914" data-cfasync="false"></script><script src="/js/mobile-fix-immediate.js" data-cfasync="false"></script><script src="/js/mobile-viewport-fix.js" data-cfasync="false"></script><script src="/js/rightside-mobile-fix.js" data-cfasync="false"></script><script src="/js/article-dynamic-theme-color.js" data-cfasync="false"></script><script src="/js/aside-dynamic-theme-color.js" data-cfasync="false"></script><script defer="" src="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.all.min.js"></script><script defer="" src="/js/dynamic-loader.js"></script><script defer="" src="/js/navigation_bar.js?v=20261107"></script><script defer="" src="/js/lunar.js"></script><script defer="" src="/js/day.js"></script><script defer="" src="/js/image-watermark.js"></script><script defer="" src="/js/blind-watermark.js"></script><script defer="" src="/js/runtime.js"></script><script defer="" src="/js/header-slideshow-simple.js"></script><script defer="" src="/js/page-card-controller.js"></script><script defer="" src="/js/page-scroll-fix.js"></script><script defer="" src="/js/search-tooltip.js"></script><script defer="" src="/js/greeting-message.js"></script><script defer="" src="/js/article-color-preloader.js"></script><script defer="" src="/js/article-first-image-handler.js"></script><script defer="" src="/js/devtools-detector.js"></script><script defer="" src="/js/APlayer.js"></script><script defer="" src="/js/Meting.js"></script><script defer="" src="/js/music-player-unified.js"></script><script defer="" src="/js/blind-watermark-verifier.js"></script><script async="" data-pjax="" src="/js/anzhiyufunction.js"></script><script async="" data-pjax="" src="/js/anzhiyu.js"></script><script async="" src="/js/anzhiyuOnlyOne.js"></script><script async="" src="/js/happy-title.js"></script><script defer="" src="/js/header-bg-toggle.js"></script><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/aplayer/dist/APlayer.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/aplayer/dist/APlayer.min.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/metingjs/dist/Meting.min.js"></script><script>(() => {
+  const destroyAplayer = () => {
+    if (window.aplayers) {
+      for (let i = 0; i < window.aplayers.length; i++) {
+        if (!window.aplayers[i].options.fixed) {
+          window.aplayers[i].destroy()
+        }
+      }
+    }
+  }
+
+  const runMetingJS = () => {
+    typeof loadMeting === 'function' && document.getElementsByClassName('aplayer').length && loadMeting()
+  }
+
+  btf.addGlobalFn('pjaxSend', destroyAplayer, 'destroyAplayer')
+  btf.addGlobalFn('pjaxComplete', loadMeting, 'runMetingJS')
+})()</script><script src="https://cdn.jsdelivr.net/npm/pjax/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      pjax.loadUrl('/404.html')
+    }
+  })
+})()</script><script async="" data-pjax="" src="/js/blog-stats-loader.js"></script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"></div></div><hr><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div><script defer="" src="/js/bilibili-bg.js"></script><script src="/js/mobile-gradient-bg.js"></script></div><div id="nav-music" style="position: fixed; bottom: 20px; left: -100%;"><div id="nav-music-hoverTips" onclick="anzhiyu.musicToggle()" title="播放"><i class="fa-solid fa-play music-icon-large"></i></div><meting-js id="13156541985" server="netease" type="playlist" mutex="true" preload="none" theme="var(--anzhiyu-main)" data-lrctype="0" order="list"></meting-js></div><!-- hexo injector body_end start --><script data-pjax="">
+    function butterfly_categories_card_injector_config(){
+      var parent_div_git = document.getElementById('recent-posts');
+      var item_html = '<div id="categoryBar"><ul class="categoryBar-list"><li class="categoryBar-list-item" style="background:url();"><a class="categoryBar-list-link" href="/categories/" data-pjax-state="">分类</a><span class="categoryBar-list-count">5</span><span class="categoryBar-list-descr">分类</span></li><li class="categoryBar-list-item" style="background:url();"><a class="categoryBar-list-link" href="/tags/" data-pjax-state="">标签</a><span class="categoryBar-list-count">46</span><span class="categoryBar-list-descr">标签</span></li><li class="categoryBar-list-item" style="background:url();"><a class="categoryBar-list-link" href="/archives/" data-pjax-state="">归档</a><span class="categoryBar-list-count">17</span><span class="categoryBar-list-descr">归档</span></li></ul></div>';
+      parent_div_git.insertAdjacentHTML("afterbegin",item_html)
+      
+      // 手动为动态插入的链接添加点击事件
+      if (typeof Pjax !== 'undefined') {
+        document.querySelectorAll('.categoryBar-list-link').forEach(function(link) {
+          link.addEventListener('click', function(e) {
+            e.preventDefault();
+            var url = this.getAttribute('href');
+            if (window.pjax) {
+              window.pjax.loadUrl(url);
+            } else {
+              window.location.href = url;
+            }
+          });
+        });
+      }
+    }
+    if(document.getElementById('recent-posts') && (location.pathname ==='/' || '/' ==='all')){
+      butterfly_categories_card_injector_config()
+    }
+  </script><script data-pjax="">
+  function butterfly_clock_anzhiyu_injector_config(){
+    var parent_div_git = document.getElementsByClassName('sticky_layout')[0];
+    var item_html = '<div class="card-widget card-clock"><div class="card-glass"><div class="card-background"><div class="card-content"><div id="hexo_electric_clock"><div class="clock-loading" id="card-clock-loading" style="display: flex; align-items: center; justify-content: center; background: transparent; padding: 10px 0;"><div style="text-align: center; background: transparent;"><div style="font-size: 14px; opacity: 0.7; background: transparent;">正在加载天气数据...</div></div></div></div></div></div></div></div>';
+    console.log('已挂载butterfly_clock_anzhiyu')
+    if(parent_div_git) {
+      parent_div_git.insertAdjacentHTML("afterbegin",item_html)
+    }
+  }
+  var elist = 'null'.split(',');
+  var cpage = location.pathname;
+  var epage = '/';
+  var qweather_key = 'a17e385cf6d94f078f77b3dde0c2a18c';
+  var gaud_map_key = '5f5c8c34b248d5f76b10b65f8a7fa1d0';
+  var baidu_ak_key = 'undefined';
+  var flag = 0;
+  var clock_rectangle = '116.404000,39.928000';
+  var clock_default_rectangle_enable = 'false';
+
+  for (var i=0;i<elist.length;i++){
+    if (cpage.includes(elist[i])){
+      flag++;
+    }
+  }
+
+  if ((epage ==='all')&&(flag == 0)){
+    butterfly_clock_anzhiyu_injector_config();
+  }
+  else if (epage === cpage){
+    butterfly_clock_anzhiyu_injector_config();
+  }
+  </script><script src="https://nx6yvwhdc7.re.qweatherapi.com/v7/weather/now"></script><script data-pjax="" src="/js/clock-fix.js?v=20250914"></script><!-- hexo injector body_end end --></body></html>
